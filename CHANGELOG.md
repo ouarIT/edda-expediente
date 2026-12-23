@@ -1,0 +1,45 @@
+# Changelog
+
+Todos los cambios relevantes de este proyecto se documentan en este archivo.
+
+El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
+y este proyecto adhiere a [Semantic Versioning](https://semver.org/lang/es/).
+
+## [Unreleased]
+
+### Added
+- Definición inicial de gobernanza y documentación base del proyecto:
+  - `README.md` con alcance, Hito 0 y tabla de madurez.
+  - `STACK.md` fijando arquitectura local-first con Go 1.26+, Wails v3, Svelte 5, `ncruces/go-sqlite3` (`vfs/xts` AES-XTS-256) y `filippo.io/age`.
+  - `COMPLIANCE_MX.md` con investigación normativa mexicana vigente (NOM-004-SSA3-2012, NOM-024-SSA3-2012, LFPDPPP 2025, Reforma LGS Salud Digital enero 2026, secreto profesional, NOM-046-SSA2-2005 y NOM-151-SCFI-2016) y matriz de responsabilidades.
+  - `CONVENTIONS.md` con nomenclaturas de archivos, código, SQLite, respaldos, exportaciones, commits, ramas y versiones.
+  - `AGENTS.md` con reglas de veracidad, seguridad clínica (cero fuga de PHI), inmutabilidad de notas y aislamiento laboral.
+- Licencia oficial **GNU AGPLv3** (`LICENSE`) y `.gitignore` endurecido para prevenir commits accidentales de bases de datos, llaves o archivos con PHI.
+- Seis Registros de Decisiones de Arquitectura (`docs/adr/0001` a `0006`) fijando:
+  - `ADR-0001`: *Envelope encryption* con dos *key slots* (`slot_password.bin` con Argon2id + AEAD y `slot_recovery.age` con X25519).
+  - `ADR-0002`: Respaldo y restauración sin temporales con PHI en claro en disco (prototipo en Hito 0 verificando encabezado `SQLite format 3\0` y escritura atómica).
+  - `ADR-0003`: Corte entre Hito 0 (`v0.1.0`, *walking skeleton* con notas solo en borrador) y MVP candidato a validación (`v1.0.0`).
+  - `ADR-0004`: Modelo de un solo profesional titular por bóveda (`professionals`, `ON DELETE RESTRICT`, snapshot inmutable del firmante).
+  - `ADR-0005`: Consentimientos firmados en papel registrados solo como metadatos de referencia en MVP (sin BLOBs en SQLite).
+  - `ADR-0006`: Firma de releases con Minisign (`SHA256SUMS.txt.minisig`) y repositorio en GitHub personal con Actions fijadas por SHA.
+- Núcleo backend Go para el Hito 0 (`go.mod`, `cmd/edda` con `--self-check`, paquetes `internal/crypto`, `internal/db`, `internal/backup`, `internal/clinical`, `migrations/0001_initial_schema.sql` y motor dinámico `migrations/embed.go`), probado en Linux; stubs de arquitectura para `internal/auth`, `internal/audit`, `internal/diag`, `internal/exporter` y estructura base de `frontend/` (integración Wails v3, lockfile de frontend e instalador Windows aún pendientes).
+- Workflow de CI en `.github/workflows/ci.yml` con permisos `contents: read`, acciones fijadas por SHA completo (ADR-0006), jobs separados para Linux (`go vet`, `CGO_ENABLED=0 go test`, `go test -race`, fuzz smoke tests, `govulncheck`, `--self-check`) y Windows (`CGO_ENABLED=0`, `go vet`, `go test`, build y `--self-check` + `SHA256SUMS.txt`).
+
+### Changed
+- Actualizados `README.md`, `CONVENTIONS.md`, `docs/adr/README.md` y ADRs `0001`–`0003` para reflejar con veracidad el estado real: núcleo backend probado en Linux vs. integración Wails v3, frontend y validación en Windows pendientes.
+- Renombrado del proyecto a **Edda** con slug de repositorio `edda-expediente`:
+  - Actualizados `README.md`, `STACK.md`, `AGENTS.md`, `CONVENTIONS.md` y `COMPLIANCE_MX.md`.
+  - Ajustadas las convenciones de rutas y archivos generados en `CONVENTIONS.md`: `cmd/edda/`, `%LOCALAPPDATA%\Edda\vault.db`, `edda-backup_<timestamp>_<id8>_v<schema>.*` y `edda-diag_*`.
+
+### Fixed
+- `internal/backup`: `RestoreToNewVault` ahora exige directorio destino vacío o inexistente, valida manifiesto obligatorio y compatibilidad de esquema antes de tocar disco, ejecuta staging completo (`vault.db` + `fsync` + slots) y realiza rollback limpio ante cualquier fallo, evitando destruir bóvedas existentes.
+- `internal/db`: Separación explícita entre `CreateEncrypted` (falla con `ErrVaultAlreadyExists` si ya existe) y `OpenEncrypted` (falla con `ErrVaultNotFound` y `OPEN_READWRITE` sin `OPEN_CREATE`, evitando crear silenciosamente una bóveda vacía).
+- `internal/db`: Serialización mediante `sync.Mutex` (`WithConn` / `WithTx`) sin exponer la conexión SQLite cruda, y motor de migraciones dinámico multi-versión con protección contra downgrade y pruebas de rollback.
+- `internal/backup`: Nombres de respaldo con sufijo aleatorio de 8 hex y archivos temporales únicos por operación (`os.CreateTemp`) para evitar colisiones concurrentes o dentro del mismo segundo; eliminación del `.sqlite.age` huérfano si falla la escritura del manifiesto; snapshot único en memoria vía `serdes.Serialize` sin copias redundantes sin limpiar.
+- `internal/clinical`: Generación atómica de folios vía tabla `folio_sequences` en transacción (`WithTx`), validación/normalización estricta de `session_at` a RFC 3339 UTC y `birth_date`, y cumplimiento del invariante de un solo profesional titular tanto en código como mediante triggers SQLite (`trg_professionals_single_owner`, `trg_professionals_no_delete`).
+
+### Security
+- `internal/crypto`: Cotas máximas y mínimas en parámetros Argon2id (16–512 MiB, 1–16 iteraciones, 1–16 hilos) para prevenir DoS/OOM con archivos `slot_password.bin` manipulados; verificación criptográfica de correspondencia con `slot_recovery.age` (`VerifyVaultKeys`) en `ChangeMasterPassword` y `CreateEncryptedBackup`; limpieza de `slot_password.bin` si falla la escritura de `slot_recovery.age`; archivos temporales únicos en `AtomicWriteFile`.
+- `migrations/0001_initial_schema.sql`: Agregados triggers append-only en `backup_runs` y cobertura de pruebas automatizadas para todos los triggers de inmutabilidad (`evolution_notes`, `note_addenda`, `audit_events`, `backup_runs`, `professionals`) y restricciones `CHECK` / `ON DELETE RESTRICT`.
+- Pruebas de seguridad ampliadas en `internal/crypto`, `internal/db`, `internal/clinical`, `internal/backup` y `cmd/edda`, incluyendo escaneo completo de árbol de directorios (bóveda origen, respaldos y bóveda restaurada) para verificar cero PHI en claro y cero `.tmp`, escenarios negativos de corrupción/manipulación/rollback y pruebas fuzz para parser de slots y ULID.
+- Establecida política de cero datos reales en pruebas, prohibición de logs con PHI, inmutabilidad de notas firmadas (solo adendas) y respaldo cifrado verificado antes de migraciones.

@@ -1,0 +1,44 @@
+# Binarios y builds
+/bin/
+/build/bin/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# Bases de datos, bóvedas, respaldos y diagnósticos locales (prevención de fuga de PHI)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.age
+*.tmp
+slot_password.bin
+slot_recovery.age
+edda-backup_*
+edda-diag_*
+expediente_*
+
+# Frontend (Svelte / Vite / Node)
+frontend/node_modules/
+frontend/dist/
+frontend/.svelte-kit/
+*.tsbuildinfo
+
+# Llaves y secretos locales (nunca versionar)
+*.key
+*.pem
+*.sec
+minisign.key
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

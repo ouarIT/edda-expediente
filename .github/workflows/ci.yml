@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+# ADR-0006: least-privilege read-only permissions by default; all external actions pinned by full commit SHA.
+permissions:
+  contents: read
+
+jobs:
+  linux-verify:
+    name: Linux (vet, tests, race, fuzz, govulncheck)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Go
+        uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Static analysis (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+
+      - name: Pure Go unit & integration tests (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go test -v ./...
+
+      - name: Race detector tests (Linux only; production build stays CGO_ENABLED=0)
+        run: go test -race ./...
+
+      - name: Fuzz smoke checks (slot parser & ULID)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -fuzz=FuzzParseSlot1 -fuzztime=5s ./internal/crypto
+          go test -fuzz=FuzzULIDTimestampAndValidator -fuzztime=5s ./internal/clinical
+
+      - name: Vulnerability scan (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Build CLI and run synthetic full-cycle self-check
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -o edda ./cmd/edda
+          ./edda --self-check
+
+  windows-verify:
+    name: Windows (pure Go, tests, full-cycle restore verification)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      # STACK.md: strictly zero CGO on Windows; do not run -race on Windows.
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Go
+        uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Static analysis
+        run: go vet ./...
+
+      - name: Unit, trigger, and full-cycle backup/restore tests on Windows
+        run: go test -v ./...
+
+      - name: Build Windows binary and run synthetic full-cycle self-check
+        shell: pwsh
+        run: |
+          go build -o edda.exe ./cmd/edda
+          .\edda.exe --self-check
+          $hash = (Get-FileHash -Algorithm SHA256 .\edda.exe).Hash.ToLowerInvariant()
+          "$hash  edda.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+  # Pending activation once frontend/package-lock.json and Wails v3 bindings are committed:
+  # - frontend-verify: setup-node (pinned SHA) + npm ci + npm run check + npm run build + frontend tests
+  # - windows-installer-release (on v* tags): Wails v3 NSIS/MSI installer + SHA256SUMS.txt
+  #   (Minisign signing remains strictly offline per ADR-0006; private key is never placed in CI.)
