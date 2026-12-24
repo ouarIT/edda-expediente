@@ -8,6 +8,11 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 ## [Unreleased]
 
 ### Added
+- Integración de escritorio **Wails v3 (`v3.0.0`)**:
+  - `cmd/edda/desktop_wails.go` (`DesktopService` con diálogos nativos `PickDirectory`, `PickBackupFile` y `PickManifestFile`, cierre limpio en `OnShutdown` llamando a `appSvc.Lock()` y ventana nativa de Edda) y `cmd/edda/desktop_headless.go` (mantiene `--self-check` funcionando con `CGO_ENABLED=0` en Linux).
+  - `frontend/assets_embed.go` (`-tags desktop`) y `frontend/assets_stub.go` para no exigir `frontend/dist` al ejecutar `go test ./...`.
+  - Bindings TypeScript generados con `wails3 generate bindings -ts -i -b` en `frontend/src/bindings/`, adaptador `frontend/src/lib/wails-adapter.ts` y detección dinámica de `/wails/runtime.js` en `frontend/src/main.ts` (conservando el modo vista previa en navegador).
+  - Configuración base en `build/config.yml` con identificador `com.ouarit.edda`.
 - `frontend/`: Implementadas las pantallas mínimas del Hito 0 en Svelte 5 + TypeScript usando `bun` (`frontend/bun.lock`), cliente IPC tipado (`ipc-client.ts`) con adaptador de vista previa en memoria, tarjeta imprimible para llave de recuperación (`@media print`), validaciones, formato de fechas UTC y pruebas unitarias con `bun test`.
 - `.github/workflows/ci.yml`: Activado el job `frontend-verify` (`oven-sh/setup-bun` `v2.2.0` fijado por SHA, `bun install --frozen-lockfile`, `bun run check`, `bun test` y `bun run build`).
 - `internal/auth`: Implementado gestor de sesión de bóveda (`Manager`, estados `uninitialized`/`incomplete`/`locked`/`unlocked`, `InitVault` con rollback ante fallo, `UnlockWithPassword`, `UnlockWithRecoveryKey`, `ChangePassword`, `Lock` idempotente con `Zeroize` y cierre limpio de SQLite, `WithSession` serializado y `DefaultVaultDir` para Windows `%LOCALAPPDATA%\Edda` y Linux/XDG) con pruebas unitarias e integración en Linux.

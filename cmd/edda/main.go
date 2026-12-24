@@ -28,10 +28,10 @@ func main() {
 		return
 	}
 
-	// Hito 0 backend CLI entrypoint: Wails v3 desktop bootstrap and IPC bindings
-	// are pending frontend lockfile/toolchain and Wails v3 integration.
-	// Per AGENTS.md, never log PHI to stdout/stderr.
-	fmt.Fprintf(os.Stdout, "Edda (edda-expediente) %s — nucleo backend Hito 0 (Wails v3 pendiente; no apto para datos reales)\n", Version)
+	if err := runDesktop(); err != nil {
+		fmt.Fprintf(os.Stderr, "edda desktop error: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 // runSelfCheck executes an isolated full-cycle synthetic verification without writing PHI to stdout/stderr.

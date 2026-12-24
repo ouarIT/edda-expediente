@@ -74,17 +74,29 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Build frontend assets for Wails v3 embedding
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
       - name: Static analysis
         run: go vet ./...
 
       - name: Unit, trigger, and full-cycle backup/restore tests on Windows
         run: go test -v ./...
 
-      - name: Build Windows binary and run synthetic full-cycle self-check
+      - name: Build Windows CLI self-check and Wails v3 desktop binary
         shell: pwsh
         run: |
-          go build -o edda.exe ./cmd/edda
-          .\edda.exe --self-check
+          go build -o edda-cli.exe ./cmd/edda
+          .\edda-cli.exe --self-check
+          go build -tags desktop -ldflags="-H windowsgui -X main.Version=0.1.0-dev" -o edda.exe ./cmd/edda
           $hash = (Get-FileHash -Algorithm SHA256 .\edda.exe).Hash.ToLowerInvariant()
           "$hash  edda.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
