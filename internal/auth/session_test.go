@@ -90,6 +90,36 @@ func TestDefaultVaultDirFor(t *testing.T) {
 		}
 	})
 
+	t.Run("default_settings_path", func(t *testing.T) {
+		winPath, err := defaultSettingsPathFor(
+			"windows",
+			func(k string) string {
+				if k == "APPDATA" {
+					return `C:\Users\Prueba\AppData\Roaming`
+				}
+				return ""
+			},
+			func() (string, error) { return `C:\Users\Prueba`, nil },
+		)
+		if err != nil || !strings.HasSuffix(filepath.ToSlash(winPath), "/Edda/settings.json") {
+			t.Fatalf("unexpected windows settings path: %q (err=%v)", winPath, err)
+		}
+
+		linuxPath, err := defaultSettingsPathFor(
+			"linux",
+			func(k string) string {
+				if k == "XDG_CONFIG_HOME" {
+					return "/tmp/xdg-config"
+				}
+				return ""
+			},
+			func() (string, error) { return "/home/prueba", nil },
+		)
+		if err != nil || filepath.ToSlash(linuxPath) != "/tmp/xdg-config/edda/settings.json" {
+			t.Fatalf("unexpected linux settings path: %q (err=%v)", linuxPath, err)
+		}
+	})
+
 	t.Run("suggest_restore_dir", func(t *testing.T) {
 		now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 		if got := SuggestRestoreDir("/home/prueba/.local/share/edda", StateUninitialized, now); got != "/home/prueba/.local/share/edda" {
@@ -234,5 +264,43 @@ func TestManagerDetectsIncompleteVault(t *testing.T) {
 	}
 	if err := mgr.UnlockWithPassword([]byte("clave-01!")); !errors.Is(err, ErrVaultIncomplete) {
 		t.Fatalf("UnlockWithPassword on incomplete dir: expected ErrVaultIncomplete, got %v", err)
+	}
+}
+
+func TestSettingsPersistenceAndSetVaultDir(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "cfg", "settings.json")
+	empty, err := LoadSettings(settingsPath)
+	if err != nil || empty.ActiveVaultDir != "" {
+		t.Fatalf("expected empty settings on missing file, got %+v (err=%v)", empty, err)
+	}
+
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	if err := SaveSettings(settingsPath, &Settings{ActiveVaultDir: dir2}); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	loaded, err := LoadSettings(settingsPath)
+	if err != nil || loaded.ActiveVaultDir != dir2 {
+		t.Fatalf("LoadSettings mismatch: got %+v, want %q (err=%v)", loaded, dir2, err)
+	}
+
+	mgr, err := NewManager(dir1, testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	if _, err := mgr.InitVault([]byte("clave-sintetica-01!")); err != nil {
+		t.Fatalf("InitVault: %v", err)
+	}
+	if err := mgr.SetVaultDir(dir2); err != nil {
+		t.Fatalf("SetVaultDir: %v", err)
+	}
+	if mgr.IsUnlocked() {
+		t.Fatal("SetVaultDir must lock the previous vault session")
+	}
+	if got := mgr.VaultDir(); got != dir2 {
+		t.Fatalf("VaultDir = %q, want %q", got, dir2)
+	}
+	if got := mgr.State(); got != StateUninitialized {
+		t.Fatalf("state after switching to empty dir2 = %q, want %q", got, StateUninitialized)
 	}
 }

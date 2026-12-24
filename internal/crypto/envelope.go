@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 
 	"filippo.io/age"
 	"golang.org/x/crypto/argon2"
@@ -20,6 +21,10 @@ import (
 const (
 	// DEKSize is the 64-byte (512-bit) key length required by ncruces/go-sqlite3/vfs/xts for AES-256-XTS.
 	DEKSize = 64
+
+	// MinMasterPasswordLength is the minimum length (in runes) enforced by the backend
+	// when creating, rotating, or restoring a master password.
+	MinMasterPasswordLength = 8
 
 	// PasswordSlotFilename stores Slot 1: DEK + age private key encrypted with an Argon2id-derived KEK.
 	PasswordSlotFilename = "slot_password.bin"
@@ -122,6 +127,18 @@ type parsedSlot1 struct {
 	ciphertext []byte
 }
 
+// ValidateMasterPassword enforces the backend minimum master password policy.
+// It is called on vault creation, password rotation, and backup restore (not on unlock).
+func ValidateMasterPassword(password []byte) error {
+	if len(bytes.TrimSpace(password)) == 0 {
+		return errors.New("crypto: master password must not be empty")
+	}
+	if utf8.RuneCount(password) < MinMasterPasswordLength {
+		return fmt.Errorf("crypto: master password must be at least %d characters", MinMasterPasswordLength)
+	}
+	return nil
+}
+
 // GenerateVaultKeys creates a fresh 64-byte DEK and age X25519 keypair in memory without touching disk.
 func GenerateVaultKeys() (*VaultKeys, error) {
 	dek := make([]byte, DEKSize)
@@ -142,12 +159,33 @@ func GenerateVaultKeys() (*VaultKeys, error) {
 	}, nil
 }
 
+// GenerateDEKWithIdentity generates a fresh 64-byte DEK while preserving an existing
+// age X25519 identity. Used during backup restore so the user's printed recovery key
+// remains valid for all future backups of the restored vault.
+func GenerateDEKWithIdentity(ageSecretKey string) (*VaultKeys, error) {
+	identity, err := age.ParseX25519Identity(ageSecretKey)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parse age identity: %w", err)
+	}
+
+	dek := make([]byte, DEKSize)
+	if _, err := io.ReadFull(rand.Reader, dek); err != nil {
+		return nil, fmt.Errorf("crypto: generate DEK: %w", err)
+	}
+
+	return &VaultKeys{
+		DEK:           dek,
+		AgePrivateKey: identity.String(),
+		AgePublicKey:  identity.Recipient().String(),
+	}, nil
+}
+
 // InitVaultSlots generates a fresh 64-byte DEK and age X25519 keypair, writing
 // Slot 1 (slot_password.bin) and Slot 2 (slot_recovery.age) into vaultDir.
 // Returns ErrSlotsAlreadyExist if either slot file already exists in vaultDir.
 func InitVaultSlots(vaultDir string, masterPassword []byte, params Argon2Params) (*VaultKeys, error) {
-	if len(masterPassword) == 0 {
-		return nil, errors.New("crypto: master password must not be empty")
+	if err := ValidateMasterPassword(masterPassword); err != nil {
+		return nil, err
 	}
 	if err := ValidateArgon2Params(params); err != nil {
 		return nil, err
@@ -170,8 +208,8 @@ func WriteVaultSlots(vaultDir string, keys *VaultKeys, masterPassword []byte, pa
 	if keys == nil || len(keys.DEK) != DEKSize || keys.AgePrivateKey == "" {
 		return errors.New("crypto: valid vault keys required")
 	}
-	if len(masterPassword) == 0 {
-		return errors.New("crypto: master password must not be empty")
+	if err := ValidateMasterPassword(masterPassword); err != nil {
+		return err
 	}
 	if err := ValidateArgon2Params(params); err != nil {
 		return err
@@ -356,8 +394,8 @@ func VerifyVaultKeys(vaultDir string, keys *VaultKeys) error {
 // ChangeMasterPassword re-encrypts Slot 1 with a new password without touching vault.db or Slot 2.
 // It verifies that keys belong to vaultDir before overwriting Slot 1.
 func ChangeMasterPassword(vaultDir string, keys *VaultKeys, newPassword []byte, params Argon2Params) error {
-	if len(newPassword) == 0 {
-		return errors.New("crypto: new master password must not be empty")
+	if err := ValidateMasterPassword(newPassword); err != nil {
+		return err
 	}
 	if err := ValidateArgon2Params(params); err != nil {
 		return err

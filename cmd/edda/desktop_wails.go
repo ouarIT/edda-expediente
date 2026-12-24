@@ -107,7 +107,18 @@ func isDialogCancelled(err error) bool {
 }
 
 func runDesktop(vaultDirOverride string) error {
+	var settingsPath string
 	vaultDir := strings.TrimSpace(vaultDirOverride)
+	if vaultDir == "" {
+		if sp, err := auth.DefaultSettingsPath(); err == nil {
+			settingsPath = sp
+			if settings, err := auth.LoadSettings(sp); err == nil && strings.TrimSpace(settings.ActiveVaultDir) != "" {
+				if info, statErr := os.Stat(settings.ActiveVaultDir); statErr == nil && info.IsDir() {
+					vaultDir = settings.ActiveVaultDir
+				}
+			}
+		}
+	}
 	if vaultDir == "" {
 		var err error
 		vaultDir, err = auth.DefaultVaultDir()
@@ -123,6 +134,9 @@ func runDesktop(vaultDirOverride string) error {
 	appSvc, err := app.NewService(authMgr, Version, params)
 	if err != nil {
 		return fmt.Errorf("init application service: %w", err)
+	}
+	if settingsPath != "" {
+		appSvc.SetSettingsPath(settingsPath)
 	}
 	distFS, err := frontend.DistFS()
 	if err != nil {

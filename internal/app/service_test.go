@@ -185,6 +185,181 @@ func TestServiceFullCycleAndNoPHILeak(t *testing.T) {
 	}
 }
 
+// TestRestoredVaultBackupsRemainDecryptableWithOriginalRecoveryKey reproduces and guards
+// against the P0 bug where restoring generated a brand-new age identity that was never
+// shown to the user, making subsequent backups permanently unrecoverable with the printed key.
+func TestRestoredVaultBackupsRemainDecryptableWithOriginalRecoveryKey(t *testing.T) {
+	originDir := t.TempDir()
+	backup1Dir := t.TempDir()
+	restore1Dir := t.TempDir()
+	backup2Dir := t.TempDir()
+	restore2Dir := t.TempDir()
+
+	originMgr, err := auth.NewManager(originDir, testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewManager (origin): %v", err)
+	}
+	originSvc, err := NewService(originMgr, "0.1.0-test", testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewService (origin): %v", err)
+	}
+
+	initRes, err := originSvc.InitVault("clave-origen-01!")
+	if err != nil {
+		t.Fatalf("InitVault: %v", err)
+	}
+	originalRecoveryKey := initRes.RecoveryKey
+
+	prof, err := originSvc.CreateProfessional(CreateProfessionalInput{
+		FullName:            "Profesional Prueba 01",
+		ProfessionalLicense: "00000001",
+	})
+	if err != nil {
+		t.Fatalf("CreateProfessional: %v", err)
+	}
+	p1, err := originSvc.CreatePatient(CreatePatientInput{
+		FullName:  "Paciente Prueba 01",
+		CURP:      "XXXX010101HXXXXX01",
+		BirthDate: "1990-01-01",
+	})
+	if err != nil {
+		t.Fatalf("CreatePatient 1: %v", err)
+	}
+
+	bk1, err := originSvc.CreateBackup(backup1Dir)
+	if err != nil {
+		t.Fatalf("CreateBackup #1: %v", err)
+	}
+	if err := originSvc.Lock(); err != nil {
+		t.Fatalf("Lock origin: %v", err)
+	}
+
+	// Restore #1 using the original printed recovery key.
+	if _, err := originSvc.RestoreBackup(RestoreRequest{
+		BackupPath:     bk1.BackupPath,
+		ManifestPath:   bk1.ManifestPath,
+		RecoveryKey:    originalRecoveryKey,
+		TargetVaultDir: restore1Dir,
+		NewPassword:    "clave-restaurada-02!",
+	}); err != nil {
+		t.Fatalf("RestoreBackup #1: %v", err)
+	}
+
+	// Open restored vault #1, add a second note, and take backup #2.
+	r1Mgr, err := auth.NewManager(restore1Dir, testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewManager (restore1): %v", err)
+	}
+	r1Svc, err := NewService(r1Mgr, "0.1.0-test", testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewService (restore1): %v", err)
+	}
+	if _, err := r1Svc.UnlockWithPassword("clave-restaurada-02!"); err != nil {
+		t.Fatalf("UnlockWithPassword (restore1): %v", err)
+	}
+	const secondNoteContent = "Segunda nota creada despues de restaurar."
+	if _, err := r1Svc.CreateDraftNote(CreateDraftNoteInput{
+		PatientID:      p1.ID,
+		ProfessionalID: prof.ID,
+		SessionAtUTC:   "2026-12-24T19:00:00Z",
+		Content:        secondNoteContent,
+		PlanUpdates:    "Plan sintetico 2.",
+	}); err != nil {
+		t.Fatalf("CreateDraftNote after restore: %v", err)
+	}
+
+	bk2, err := r1Svc.CreateBackup(backup2Dir)
+	if err != nil {
+		t.Fatalf("CreateBackup #2: %v", err)
+	}
+	if err := r1Svc.Lock(); err != nil {
+		t.Fatalf("Lock restore1: %v", err)
+	}
+
+	// Backup #2 MUST be decryptable and restorable using the ORIGINAL printed recovery key.
+	if _, err := r1Svc.RestoreBackup(RestoreRequest{
+		BackupPath:     bk2.BackupPath,
+		ManifestPath:   bk2.ManifestPath,
+		RecoveryKey:    originalRecoveryKey,
+		TargetVaultDir: restore2Dir,
+		NewPassword:    "clave-restaurada-03!",
+	}); err != nil {
+		t.Fatalf("RestoreBackup #2 with ORIGINAL recovery key failed: %v", err)
+	}
+
+	r2Mgr, err := auth.NewManager(restore2Dir, testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewManager (restore2): %v", err)
+	}
+	r2Svc, err := NewService(r2Mgr, "0.1.0-test", testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewService (restore2): %v", err)
+	}
+	defer r2Svc.Lock()
+
+	if _, err := r2Svc.UnlockWithPassword("clave-restaurada-03!"); err != nil {
+		t.Fatalf("UnlockWithPassword (restore2): %v", err)
+	}
+	notes, err := r2Svc.ListNotesByPatient(p1.ID)
+	if err != nil || len(notes) != 1 || notes[0].Content != secondNoteContent {
+		t.Fatalf("unexpected notes in restore2: %+v (err=%v)", notes, err)
+	}
+}
+
+func TestSwitchVaultDirPersistsAndAllowsManifestlessRestore(t *testing.T) {
+	settingsPath := t.TempDir() + "/settings.json"
+	originDir := t.TempDir()
+	backupDir := t.TempDir()
+	restoreDir := t.TempDir()
+
+	mgr, err := auth.NewManager(originDir, testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	svc, err := NewService(mgr, "0.1.0-test", testArgon2Params())
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetSettingsPath(settingsPath)
+
+	initRes, err := svc.InitVault("clave-origen-01!")
+	if err != nil {
+		t.Fatalf("InitVault: %v", err)
+	}
+	bk, err := svc.CreateBackup(backupDir)
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+
+	res, err := svc.RestoreBackup(RestoreRequest{
+		BackupPath:           bk.BackupPath,
+		ManifestPath:         "",
+		RecoveryKey:          initRes.RecoveryKey,
+		TargetVaultDir:       restoreDir,
+		NewPassword:          "clave-restaurada-02!",
+		AllowMissingManifest: true,
+	})
+	if err != nil {
+		t.Fatalf("RestoreBackup without manifest: %v", err)
+	}
+	if res.ManifestVerified || len(res.Warnings) == 0 {
+		t.Fatalf("expected warning and ManifestVerified=false, got %+v", res)
+	}
+
+	st, err := svc.SwitchVaultDir(restoreDir)
+	if err != nil {
+		t.Fatalf("SwitchVaultDir: %v", err)
+	}
+	if st.VaultDir != restoreDir || st.State != string(auth.StateLocked) {
+		t.Fatalf("unexpected status after SwitchVaultDir: %+v", st)
+	}
+
+	loaded, err := auth.LoadSettings(settingsPath)
+	if err != nil || loaded.ActiveVaultDir != restoreDir {
+		t.Fatalf("expected persisted active_vault_dir=%q, got %+v (err=%v)", restoreDir, loaded, err)
+	}
+}
+
 func assertNoPHI(t *testing.T, s string, forbidden ...string) {
 	t.Helper()
 	for _, token := range forbidden {

@@ -108,10 +108,21 @@
     </form>
 
     <hr class="divider" />
-    <div class="btn-row">
-      <span class="muted">¿Necesitas recuperar desde otro equipo?</span>
+    <div class="btn-row" style="justify-content: space-between;">
       <button type="button" class="link-btn" onclick={onOpenRestore}>
         Restaurar un respaldo
+      </button>
+      <button
+        type="button"
+        class="link-btn"
+        onclick={async () => {
+          const picked = await vaultStore.pickDirectory('Abrir otra carpeta de bóveda', vaultStore.status.vault_dir);
+          if (picked) {
+            await vaultStore.switchVaultDir(picked);
+          }
+        }}
+      >
+        Abrir otra carpeta de bóveda...
       </button>
     </div>
   </div>

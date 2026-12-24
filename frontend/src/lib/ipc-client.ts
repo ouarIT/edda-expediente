@@ -23,6 +23,7 @@ export interface EddaBackend {
   unlockWithRecoveryKey(recoveryKey: string): Promise<VaultStatus>;
   changePassword(newPassword: string): Promise<void>;
   lock(): Promise<void>;
+  switchVaultDir(targetDir: string): Promise<VaultStatus>;
   getProfessional(): Promise<Professional>;
   createProfessional(input: CreateProfessionalInput): Promise<Professional>;
   updateProfessional(input: CreateProfessionalInput): Promise<Professional>;
@@ -58,6 +59,7 @@ function makePreviewId(prefix: string, seq: number): string {
 // Ephemeral in-memory backend for standalone browser previews and unit tests.
 // Never persists to localStorage/sessionStorage and never logs PHI.
 export function createPreviewBackend(): EddaBackend {
+  let vaultDir = '~/edda-vista-previa';
   let state: VaultState = 'uninitialized';
   let password = '';
   let recoveryKey = '';
@@ -68,12 +70,12 @@ export function createPreviewBackend(): EddaBackend {
 
   const statusSnapshot = (): VaultStatus => ({
     state,
-    vault_dir: '~/edda-vista-previa',
+    vault_dir: vaultDir,
     default_backup_dir: '~/Documents/Respaldos Edda',
     default_restore_dir:
       state === 'uninitialized'
-        ? '~/edda-vista-previa'
-        : `~/edda-vista-previa-Restaurada-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
+        ? vaultDir
+        : `${vaultDir}-Restaurada-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
     app_version: '0.1.0-dev',
     schema_version: state === 'uninitialized' ? 0 : 1,
     has_professional: professional !== null
@@ -136,6 +138,14 @@ export function createPreviewBackend(): EddaBackend {
       if (state === 'unlocked') {
         state = 'locked';
       }
+    },
+    async switchVaultDir(targetDir: string) {
+      if (!targetDir.trim()) {
+        throw new Error('La carpeta de bóveda es obligatoria.');
+      }
+      vaultDir = targetDir.trim();
+      state = 'locked';
+      return statusSnapshot();
     },
     async getProfessional() {
       requireUnlocked();
@@ -253,9 +263,21 @@ export function createPreviewBackend(): EddaBackend {
       if (!input.new_password) {
         throw new Error('La nueva contraseña es obligatoria.');
       }
+      const manifestVerified = Boolean(input.manifest_path.trim());
+      if (!manifestVerified && !input.allow_missing_manifest) {
+        throw new Error('Confirma que deseas restaurar sin archivo de verificación.');
+      }
+      const warnings = manifestVerified
+        ? undefined
+        : [
+            'Se restauró sin archivo de verificación (.meta.json). La autenticidad e integridad interna se verificaron directamente sobre el respaldo descifrado.'
+          ];
       return {
         target_vault_dir: input.target_vault_dir.trim(),
-        schema_version: 1
+        schema_version: 1,
+        manifest_verified: manifestVerified,
+        filename_mismatch: false,
+        warnings
       };
     },
     async pickDirectory(_title: string, defaultDir?: string) {

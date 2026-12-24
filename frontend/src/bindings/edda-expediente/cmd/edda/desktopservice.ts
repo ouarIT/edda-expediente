@@ -133,6 +133,22 @@ export function RestoreBackup(input: app$0.RestoreRequest): $CancellablePromise<
 }
 
 /**
+ * SetSettingsPath configures where SwitchVaultDir persists the active vault directory
+ * (settings.json contains strictly zero PHI and zero secrets).
+ */
+export function SetSettingsPath(path: string): $CancellablePromise<void> {
+    return $Call.ByID(3575097189, path);
+}
+
+/**
+ * SwitchVaultDir cleanly locks the current vault, switches the active vault directory
+ * to targetDir, and persists active_vault_dir to settings.json when configured.
+ */
+export function SwitchVaultDir(targetDir: string): $CancellablePromise<app$0.Status | null> {
+    return $Call.ByID(2777068818, targetDir);
+}
+
+/**
  * UnlockWithPassword unlocks an existing vault using the master password.
  */
 export function UnlockWithPassword(masterPassword: string): $CancellablePromise<app$0.Status | null> {

@@ -64,17 +64,21 @@ type BackupResult struct {
 
 // RestoreRequest specifies parameters for restoring an encrypted backup into a clean directory.
 type RestoreRequest struct {
-	BackupPath     string `json:"backup_path"`
-	ManifestPath   string `json:"manifest_path"`
-	RecoveryKey    string `json:"recovery_key"`
-	TargetVaultDir string `json:"target_vault_dir"`
-	NewPassword    string `json:"new_password"`
+	BackupPath           string `json:"backup_path"`
+	ManifestPath         string `json:"manifest_path"`
+	RecoveryKey          string `json:"recovery_key"`
+	TargetVaultDir       string `json:"target_vault_dir"`
+	NewPassword          string `json:"new_password"`
+	AllowMissingManifest bool   `json:"allow_missing_manifest"`
 }
 
 // RestoreResult summarizes a verified restore without PHI.
 type RestoreResult struct {
-	TargetVaultDir string `json:"target_vault_dir"`
-	SchemaVersion  int    `json:"schema_version"`
+	TargetVaultDir   string   `json:"target_vault_dir"`
+	SchemaVersion    int      `json:"schema_version"`
+	ManifestVerified bool     `json:"manifest_verified"`
+	FilenameMismatch bool     `json:"filename_mismatch"`
+	Warnings         []string `json:"warnings,omitempty"`
 }
 
 // Service coordinates auth, clinical persistence, and encrypted backup/restore for Hito 0.
@@ -83,6 +87,13 @@ type Service struct {
 	auth         *auth.Manager
 	appVersion   string
 	argon2Params crypto.Argon2Params
+	settingsPath string
+}
+
+// SetSettingsPath configures where SwitchVaultDir persists the active vault directory
+// (settings.json contains strictly zero PHI and zero secrets).
+func (s *Service) SetSettingsPath(path string) {
+	s.settingsPath = path
 }
 
 // NewService constructs a Service bound to the supplied auth.Manager.
@@ -177,6 +188,24 @@ func (s *Service) ChangePassword(newPassword string) error {
 // Lock closes SQLite cleanly and zeroizes in-memory keys. Safe to call on app shutdown.
 func (s *Service) Lock() error {
 	return s.auth.Lock()
+}
+
+// SwitchVaultDir cleanly locks the current vault, switches the active vault directory
+// to targetDir, and persists active_vault_dir to settings.json when configured.
+func (s *Service) SwitchVaultDir(targetDir string) (*Status, error) {
+	if targetDir == "" {
+		return nil, errors.New("app: target vault directory is required")
+	}
+	if err := s.auth.SetVaultDir(targetDir); err != nil {
+		return nil, err
+	}
+	if s.settingsPath != "" {
+		if err := auth.SaveSettings(s.settingsPath, &auth.Settings{ActiveVaultDir: s.auth.VaultDir()}); err != nil {
+			return nil, fmt.Errorf("app: save active vault setting: %w", err)
+		}
+	}
+	st := s.GetStatus()
+	return &st, nil
 }
 
 // GetProfessional returns the vault owner profile, or clinical.ErrProfessionalNotFound if unset.
@@ -345,29 +374,36 @@ func (s *Service) RestoreBackup(input RestoreRequest) (*RestoreResult, error) {
 		return nil, errors.New("app: new master password is required")
 	}
 
-	manifest, err := backup.VerifyManifest(input.BackupPath, input.ManifestPath)
-	if err != nil {
-		return nil, fmt.Errorf("app: verify backup manifest: %w", err)
-	}
-
 	pw := []byte(input.NewPassword)
 	defer crypto.ZeroizeBytes(pw)
 
-	restoredKeys, err := backup.RestoreToNewVault(
-		input.BackupPath,
-		input.ManifestPath,
-		input.RecoveryKey,
-		input.TargetVaultDir,
-		pw,
-		s.argon2Params,
-	)
+	restoredKeys, meta, err := backup.RestoreToNewVaultWithOptions(backup.RestoreOptions{
+		BackupPath:           input.BackupPath,
+		ManifestPath:         input.ManifestPath,
+		AgeSecretKey:         input.RecoveryKey,
+		TargetVaultDir:       input.TargetVaultDir,
+		NewMasterPassword:    pw,
+		Argon2Params:         s.argon2Params,
+		AllowMissingManifest: input.AllowMissingManifest,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("app: restore backup: %w", err)
 	}
 	restoredKeys.Zeroize()
 
+	var warnings []string
+	if !meta.ManifestVerified {
+		warnings = append(warnings, "Se restauró sin archivo de verificación (.meta.json). La autenticidad e integridad interna se verificaron directamente sobre el respaldo descifrado.")
+	}
+	if meta.FilenameMismatch {
+		warnings = append(warnings, "El archivo de respaldo tenía un nombre distinto al original, pero su firma SHA-256 coincide con el archivo de verificación.")
+	}
+
 	return &RestoreResult{
-		TargetVaultDir: input.TargetVaultDir,
-		SchemaVersion:  manifest.SchemaVersion,
+		TargetVaultDir:   input.TargetVaultDir,
+		SchemaVersion:    meta.SchemaVersion,
+		ManifestVerified: meta.ManifestVerified,
+		FilenameMismatch: meta.FilenameMismatch,
+		Warnings:         warnings,
 	}, nil
 }

@@ -1,6 +1,6 @@
 # ADR-0002: Respaldo y restauración sin archivos temporales con PHI en claro en disco
 
-- **Estado:** Aceptado (prototipo ejecutado y probado en Linux; Online Backup API vía `serdes.Serialize` seleccionada; pendiente de validación en Windows)
+- **Estado:** Aceptado (implementado y probado en CI Linux + Windows; Online Backup API vía `serdes.Serialize` seleccionada; validación en VM limpia pendiente)
 - **Fecha:** 2026-12-23
 
 ## Contexto
@@ -21,8 +21,8 @@ Los respaldos cifrados deben producirse de forma consistente sin detener la apli
    - Se ejecuta `fsync` sobre el archivo temporal y sincronización *best-effort* del directorio destino, seguido de renombrado atómico al nombre final `edda-backup_<YYYYMMDDTHHMMSSZ>_<id8>_v<schema>.sqlite.age` (sufijo aleatorio de 8 caracteres hexadecimales para evitar colisiones dentro del mismo segundo).
    - Se escribe atómicamente el manifiesto `edda-backup_<YYYYMMDDTHHMMSSZ>_<id8>_v<schema>.meta.json` con nombre de archivo, SHA-256 del `.age`, versión de app, versión de esquema y marca de tiempo UTC (sin PHI). Si falla la escritura del manifiesto, se elimina el `.sqlite.age` recién escrito para no dejar respaldos huérfanos.
 4. **Restauración sin PHI en disco y con staging seguro:**
-   - Validación previa obligatoria de manifiesto (`SHA-256`, nombre de archivo y compatibilidad de `schema_version`) y verificación de que el directorio destino esté vacío o no exista (nunca sobrescribe ni daña una bóveda existente).
-   - Descifrado en memoria → verificación de encabezado `SQLite format 3\0`, `PRAGMA integrity_check` y versión de esquema → copia a `vault.db` cifrado con `vfs/xts` dentro de un subdirectorio de *staging* → verificación de integridad, cierre limpio y `fsync` → escritura de *key slots* nuevos en *staging* → promoción atómica al destino con *rollback* completo ante cualquier fallo.
+   - Validación del manifiesto (`SHA-256` y compatibilidad de `schema_version`) como flujo normal por defecto y verificación de que el directorio destino esté vacío o no exista (nunca sobrescribe ni daña una bóveda existente). Si el archivo `.sqlite.age` fue renombrado pero su `SHA-256` coincide, se permite restaurar con advertencia informativa. Si se perdió el `.meta.json`, se permite restauración de emergencia solo bajo confirmación explícita (`AllowMissingManifest`), apoyándose en el cifrado autenticado de `age`, encabezado `SQLite format 3\0`, `PRAGMA integrity_check` y `schema_version`.
+   - Descifrado en memoria → verificación de encabezado `SQLite format 3\0`, `PRAGMA integrity_check` y versión de esquema → copia a `vault.db` cifrado con `vfs/xts` (con **DEK nueva y conservando la identidad `age` original** para no invalidar la llave impresa en respaldos posteriores) dentro de un subdirectorio de *staging* → verificación de integridad, cierre limpio y `fsync` → escritura de *key slots* en *staging* → promoción atómica al destino con *rollback* completo ante cualquier fallo.
 
 ## Límites conocidos (Disciplina de veracidad)
 

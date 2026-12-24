@@ -8,14 +8,16 @@
     mode?: 'backup' | 'restore';
     onSwitchMode?: (mode: 'backup' | 'restore') => void;
     onBack?: () => void;
+    onOpenedRestored?: () => void;
   }
 
-  let { mode = 'backup', onSwitchMode, onBack }: Props = $props();
+  let { mode = 'backup', onSwitchMode, onBack, onOpenedRestored }: Props = $props();
 
   let backupDestDir = $state('');
   let backupPath = $state('');
   let manifestPath = $state('');
   let showManifestOverride = $state(false);
+  let allowMissingManifest = $state(false);
   let targetVaultDir = $state('');
   let recoveryKey = $state('');
   let newPassword = $state('');
@@ -102,13 +104,13 @@
   async function handleRestore(event: SubmitEvent) {
     event.preventDefault();
     localError = '';
-    const resolvedManifest = manifestPath.trim() || deriveManifestPath(backupPath);
+    const resolvedManifest = manifestPath.trim() || (allowMissingManifest ? '' : deriveManifestPath(backupPath));
     if (!backupPath.trim() || !targetVaultDir.trim()) {
       localError = 'Selecciona el archivo de respaldo y la carpeta de destino.';
       return;
     }
-    if (!resolvedManifest) {
-      localError = 'No se encontró el archivo de verificación. Selecciónalo manualmente.';
+    if (!resolvedManifest && !allowMissingManifest) {
+      localError = 'No se indicó archivo de verificación. Selecciónalo o marca la opción de restaurar sin él.';
       showManifestOverride = true;
       return;
     }
@@ -127,12 +129,23 @@
       manifest_path: resolvedManifest,
       recovery_key: recoveryKey.trim(),
       target_vault_dir: targetVaultDir.trim(),
-      new_password: newPassword
+      new_password: newPassword,
+      allow_missing_manifest: allowMissingManifest
     });
     if (ok) {
       recoveryKey = '';
       newPassword = '';
       newPasswordConfirm = '';
+    }
+  }
+
+  async function handleOpenRestoredVault() {
+    if (!vaultStore.lastRestore) {
+      return;
+    }
+    const ok = await vaultStore.switchVaultDir(vaultStore.lastRestore.target_vault_dir);
+    if (ok) {
+      onOpenedRestored?.();
     }
   }
 </script>
@@ -256,6 +269,13 @@
               <button type="button" onclick={chooseManifestFile}>Seleccionar...</button>
             </div>
           </label>
+          <label class="inline-check">
+            <input type="checkbox" bind:checked={allowMissingManifest} />
+            <span>
+              Permitir restaurar sin archivo de verificación (si se perdió). Edda validará la integridad
+              directamente al descifrar el respaldo.
+            </span>
+          </label>
         {/if}
 
         <label>
@@ -314,6 +334,26 @@
         <div class="alert alert-success" style="margin-top: 1rem;" role="status">
           <strong>Respaldo restaurado correctamente</strong>
           <div class="mono" style="margin-top: 0.35rem;">{vaultStore.lastRestore.target_vault_dir}</div>
+          <div class="muted" style="margin-top: 0.25rem;">
+            Tu llave de recuperación impresa sigue siendo válida para futuros respaldos.
+          </div>
+          {#if vaultStore.lastRestore.warnings && vaultStore.lastRestore.warnings.length > 0}
+            <ul style="margin: 0.5rem 0 0; padding-left: 1.2rem;">
+              {#each vaultStore.lastRestore.warnings as warning (warning)}
+                <li>{warning}</li>
+              {/each}
+            </ul>
+          {/if}
+          <div class="btn-row" style="margin-top: 0.75rem;">
+            <button
+              type="button"
+              class="primary"
+              disabled={vaultStore.isLoading}
+              onclick={handleOpenRestoredVault}
+            >
+              Abrir esta bóveda ahora
+            </button>
+          </div>
         </div>
       {/if}
     </section>

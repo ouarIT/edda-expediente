@@ -86,6 +86,14 @@ export function createWailsBackend(): EddaBackend {
       await DesktopService.Lock();
     },
 
+    async switchVaultDir(targetDir: string): Promise<VaultStatus> {
+      const res = requireResult(
+        await DesktopService.SwitchVaultDir(targetDir),
+        'No se pudo cambiar de bóveda.'
+      );
+      return toVaultStatus(res);
+    },
+
     async getProfessional(): Promise<Professional> {
       return requireResult(
         await DesktopService.GetProfessional(),
@@ -162,7 +170,10 @@ export function createWailsBackend(): EddaBackend {
 
     async restoreBackup(input: RestoreRequest): Promise<RestoreResult> {
       return requireResult(
-        await DesktopService.RestoreBackup(input),
+        await DesktopService.RestoreBackup({
+          ...input,
+          allow_missing_manifest: Boolean(input.allow_missing_manifest)
+        }),
         'No se pudo restaurar el respaldo.'
       );
     },

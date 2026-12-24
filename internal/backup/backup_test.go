@@ -170,6 +170,9 @@ func TestFullCycleCreateBackupRestoreVerify(t *testing.T) {
 	if bytes.Equal(restoredKeys.DEK, originKeys.DEK) {
 		t.Fatal("restored vault must use a freshly generated DEK")
 	}
+	if restoredKeys.AgePrivateKey != originKeys.AgePrivateKey || restoredKeys.AgePublicKey != originKeys.AgePublicKey {
+		t.Fatal("restored vault must preserve the backup's age identity so the printed recovery key stays valid")
+	}
 
 	// Scan ALL three directories (origin vault, backup dir, restored vault) for zero plaintext PHI and zero .tmp files.
 	phiTokens := []string{
@@ -305,16 +308,67 @@ func TestRestoreFailureModesAndExistingVaultPreservation(t *testing.T) {
 	}
 	defer otherKeys.Zeroize()
 
-	t.Run("missing_manifest_rejected", func(t *testing.T) {
+	t.Run("missing_manifest_rejected_by_default", func(t *testing.T) {
 		target := t.TempDir()
-		if _, err := RestoreToNewVault(res.BackupPath, "", originKeys.AgePrivateKey, target, []byte("pwd-01!"), fastTestArgon2()); !errors.Is(err, ErrManifestRequired) {
+		if _, err := RestoreToNewVault(res.BackupPath, "", originKeys.AgePrivateKey, target, []byte("clave-prueba-01!"), fastTestArgon2()); !errors.Is(err, ErrManifestRequired) {
 			t.Fatalf("expected ErrManifestRequired, got %v", err)
+		}
+	})
+
+	t.Run("missing_manifest_allowed_with_explicit_opt_in", func(t *testing.T) {
+		target := t.TempDir()
+		rk, meta, err := RestoreToNewVaultWithOptions(RestoreOptions{
+			BackupPath:           res.BackupPath,
+			ManifestPath:         "",
+			AgeSecretKey:         originKeys.AgePrivateKey,
+			TargetVaultDir:       target,
+			NewMasterPassword:    []byte("clave-prueba-01!"),
+			Argon2Params:         fastTestArgon2(),
+			AllowMissingManifest: true,
+		})
+		if err != nil {
+			t.Fatalf("expected emergency restore without manifest to succeed, got %v", err)
+		}
+		defer rk.Zeroize()
+		if meta.ManifestVerified {
+			t.Fatal("expected ManifestVerified=false when restored without manifest")
+		}
+		if rk.AgePrivateKey != originKeys.AgePrivateKey {
+			t.Fatal("expected preserved age identity on manifestless restore")
+		}
+	})
+
+	t.Run("renamed_backup_with_matching_sha256_allowed_with_warning", func(t *testing.T) {
+		renamedDir := t.TempDir()
+		renamedPath := filepath.Join(renamedDir, "respaldo (1).sqlite.age")
+		raw, err := os.ReadFile(res.BackupPath)
+		if err != nil {
+			t.Fatalf("read backup: %v", err)
+		}
+		if err := os.WriteFile(renamedPath, raw, 0o600); err != nil {
+			t.Fatalf("write renamed backup: %v", err)
+		}
+		target := t.TempDir()
+		rk, meta, err := RestoreToNewVaultWithOptions(RestoreOptions{
+			BackupPath:        renamedPath,
+			ManifestPath:      res.ManifestPath,
+			AgeSecretKey:      originKeys.AgePrivateKey,
+			TargetVaultDir:    target,
+			NewMasterPassword: []byte("clave-prueba-01!"),
+			Argon2Params:      fastTestArgon2(),
+		})
+		if err != nil {
+			t.Fatalf("expected renamed backup with matching SHA-256 to succeed, got %v", err)
+		}
+		defer rk.Zeroize()
+		if !meta.FilenameMismatch || !meta.ManifestVerified {
+			t.Fatalf("expected FilenameMismatch=true and ManifestVerified=true, got %+v", meta)
 		}
 	})
 
 	t.Run("wrong_recovery_key_leaves_target_clean", func(t *testing.T) {
 		target := t.TempDir()
-		if _, err := RestoreToNewVault(res.BackupPath, res.ManifestPath, otherKeys.AgePrivateKey, target, []byte("pwd-01!"), fastTestArgon2()); err == nil {
+		if _, err := RestoreToNewVault(res.BackupPath, res.ManifestPath, otherKeys.AgePrivateKey, target, []byte("clave-prueba-01!"), fastTestArgon2()); err == nil {
 			t.Fatal("expected error with wrong recovery key")
 		}
 		entries, _ := os.ReadDir(target)
@@ -332,7 +386,7 @@ func TestRestoreFailureModesAndExistingVaultPreservation(t *testing.T) {
 			t.Fatalf("write tampered manifest: %v", err)
 		}
 		target := t.TempDir()
-		if _, err := RestoreToNewVault(res.BackupPath, tamperedManifestPath, originKeys.AgePrivateKey, target, []byte("pwd-01!"), fastTestArgon2()); err == nil {
+		if _, err := RestoreToNewVault(res.BackupPath, tamperedManifestPath, originKeys.AgePrivateKey, target, []byte("clave-prueba-01!"), fastTestArgon2()); err == nil {
 			t.Fatal("expected error for tampered manifest SHA-256")
 		}
 	})
@@ -346,7 +400,7 @@ func TestRestoreFailureModesAndExistingVaultPreservation(t *testing.T) {
 			t.Fatalf("write future manifest: %v", err)
 		}
 		target := t.TempDir()
-		if _, err := RestoreToNewVault(res.BackupPath, futureManifestPath, originKeys.AgePrivateKey, target, []byte("pwd-01!"), fastTestArgon2()); !errors.Is(err, ErrIncompatibleSchema) {
+		if _, err := RestoreToNewVault(res.BackupPath, futureManifestPath, originKeys.AgePrivateKey, target, []byte("clave-prueba-01!"), fastTestArgon2()); !errors.Is(err, ErrIncompatibleSchema) {
 			t.Fatalf("expected ErrIncompatibleSchema, got %v", err)
 		}
 	})
@@ -373,7 +427,7 @@ func TestRestoreFailureModesAndExistingVaultPreservation(t *testing.T) {
 		}
 
 		target := t.TempDir()
-		if _, err := RestoreToNewVault(corruptBackup, corruptManifest, originKeys.AgePrivateKey, target, []byte("pwd-01!"), fastTestArgon2()); err == nil {
+		if _, err := RestoreToNewVault(corruptBackup, corruptManifest, originKeys.AgePrivateKey, target, []byte("clave-prueba-01!"), fastTestArgon2()); err == nil {
 			t.Fatal("expected error restoring truncated backup")
 		}
 		entries, _ := os.ReadDir(target)
@@ -404,7 +458,7 @@ func TestRestoreFailureModesAndExistingVaultPreservation(t *testing.T) {
 		}
 
 		target := t.TempDir()
-		if _, err := RestoreToNewVault(fakeBackup, fakeManifest, originKeys.AgePrivateKey, target, []byte("pwd-01!"), fastTestArgon2()); err == nil {
+		if _, err := RestoreToNewVault(fakeBackup, fakeManifest, originKeys.AgePrivateKey, target, []byte("clave-prueba-01!"), fastTestArgon2()); err == nil {
 			t.Fatal("expected error restoring non-SQLite payload")
 		}
 	})

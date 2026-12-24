@@ -4,7 +4,7 @@
 
 Aplicación de escritorio **local-first** de código abierto para la gestión de expedientes clínicos psicológicos en consultorios particulares en México, diseñada con enfoque en privacidad, respaldos cifrados verificables y alineación técnica con la normativa mexicana vigente.
 
-> **Estado actual:** Núcleo backend Go (cifrado de sobre, SQLite AES-XTS, esquema/triggers, respaldo `age` y restauración verificada) y CI en **Linux y Windows** pasando en verde (run `51528525502`). Capa de sesión (`internal/auth`) y servicio de aplicación (`internal/app`) en desarrollo; integración de escritorio **Wails v3**, frontend con lockfile/pruebas, instalador Windows y validación en VM Windows limpia **pendientes**. **NO apto para expedientes reales ni pacientes reales.**
+> **Estado actual:** Hito 0 completo en código (backend Go con cifrado de sobre, SQLite AES-XTS, esquema/triggers, sesión, servicio de aplicación, respaldo/restauración `age`, frontend Svelte 5 con `bun`, integración Wails v3 e instalador NSIS per-user) y CI pasando en **Linux, Frontend y Windows** (incluyendo build de producción `edda.exe` e instalador `edda-setup-windows-amd64.exe` en run `51539910140`). **Pendiente:** validación manual en **VM Windows limpia** ([checklist](./docs/validation/hito-0-windows-vm.md)) y controles de MVP (`v1.0.0`, incluyendo bitácora activa en `internal/audit`). **NO apto para expedientes reales ni pacientes reales.**
 
 ## Por qué «Edda»
 
@@ -41,7 +41,8 @@ El nombre toma referencia de las *Eddas*, los antiguos manuscritos nórdicos que
 | Sesión de bóveda y servicio de aplicación (`internal/auth`, `internal/app`) | **Probado en CI (Linux + Windows)** | Ciclo de vida (`uninitialized`/`incomplete`/`locked`/`unlocked`), `Zeroize`, DTOs sin PHI y fachada lista para bindings Wails v3 pasando en run `51531633657`. |
 | Frontend Svelte 5 (`frontend/` con `bun`, `bun.lock` y pruebas) | **Probado en CI (Linux)** | Pantallas mínimas del Hito 0, llave imprimible, `svelte-check`, `bun test`, `vite build` y bindings Wails v3 pasando en `frontend-verify`. |
 | Integración de escritorio Wails v3 (`cmd/edda`, `build/config.yml`) | **Probado en CI (Linux + Windows)** | Ventana nativa probada manualmente en CachyOS (GTK4/WebKitGTK 6) y binario GUI `edda.exe` (`-tags desktop`, `CGO_ENABLED=0`) compilado en `windows-latest` (run `51538444281`). |
-| Empaquetado Windows (`.exe` NSIS) y validación en VM limpia | **Implementado** | Script `build/windows/installer.nsi` (per-user, preserva `%LOCALAPPDATA%\Edda` al desinstalar), artifact + draft release en CI y checklist en [hito-0-windows-vm.md](./docs/validation/hito-0-windows-vm.md); **pendiente de primera ejecución en CI y validación manual en VM Windows limpia**. |
+| Bitácora de auditoría (`internal/audit`, tablas `audit_events` y `backup_runs`) | **Esquema probado / Pendiente MVP** | Tablas y triggers *append-only* cubiertos por pruebas en `0001_initial_schema.sql`; el registro activo desde la app corresponde al Control #2 (`v1.0.0`, Paso 7). |
+| Empaquetado Windows (`.exe` NSIS) y validación en VM limpia | **Probado en CI / Pendiente VM** | Instalador per-user (`edda-setup-windows-amd64.exe`, 13.4 MB) generado y subido como artifact en run `51539910140`; **pendiente de validación manual en VM Windows limpia** ([hito-0-windows-vm.md](./docs/validation/hito-0-windows-vm.md)). |
 | Certificación DGIS (NOM-024-SSA3-2012) | **No aplica / No certificado** | Proyecto comunitario; no cuenta con dictamen de la DGIS. |
 
 ## Licencia

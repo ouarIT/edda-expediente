@@ -80,9 +80,13 @@ export interface RestoreRequest {
   recovery_key: string;
   target_vault_dir: string;
   new_password: string;
+  allow_missing_manifest?: boolean;
 }
 
 export interface RestoreResult {
   target_vault_dir: string;
   schema_version: number;
+  manifest_verified: boolean;
+  filename_mismatch: boolean;
+  warnings?: string[];
 }

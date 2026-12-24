@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { vaultStore } from '../stores/vault-store.svelte';
+
   interface Props {
     vaultDir: string;
     onOpenRestore: () => void;
@@ -22,6 +24,17 @@
     <div class="btn-row" style="margin-top: 1rem;">
       <button type="button" class="primary" onclick={onOpenRestore}>
         Restaurar un respaldo
+      </button>
+      <button
+        type="button"
+        onclick={async () => {
+          const picked = await vaultStore.pickDirectory('Abrir otra carpeta de bóveda', vaultDir);
+          if (picked) {
+            await vaultStore.switchVaultDir(picked);
+          }
+        }}
+      >
+        Abrir otra carpeta...
       </button>
     </div>
   </div>

@@ -1,6 +1,6 @@
 # ADR-0001: Jerarquía de llaves con cifrado de sobre (*envelope encryption*) y dos *key slots*
 
-- **Estado:** Aceptado (implementado y probado en Linux; pendiente de validación en Windows)
+- **Estado:** Aceptado (implementado y probado en CI Linux + Windows; validación en VM limpia pendiente)
 - **Fecha:** 2026-12-23
 
 ## Contexto
@@ -27,7 +27,8 @@ Adoptar **cifrado de sobre (*envelope encryption*) con dos ranuras de llave (*ke
    - **Llave privada (`AGE-SECRET-KEY-1...`):** se entrega al usuario en formato imprimible para resguardo físico (permite recuperar la bóveda si olvida la contraseña) y se guarda cifrada dentro de `slot_password.bin` (permite descifrar respaldos con la contraseña si extravía la hoja impresa).
    - **Llave pública (`age1...`):** cifra una segunda copia de la DEK (`slot_recovery.age`) y cifra los respaldos automáticos en segundo plano sin requerir la contraseña nuevamente.
 4. **Flujo obligatorio de restauración en máquina limpia:**
-   - Ante pérdida o daño del equipo, el archivo `.sqlite.age` junto con la llave privada impresa bastan para: descifrar el respaldo en memoria → inicializar una bóveda nueva (con nueva DEK y nueva contraseña maestra) → importar el snapshot → verificar integridad.
+   - Ante pérdida o daño del equipo, el archivo `.sqlite.age` junto con la llave privada impresa bastan para: descifrar el respaldo en memoria → inicializar una bóveda nueva (**rotando solo la DEK AES-XTS y conservando la identidad `age` del respaldo**, para que la misma hoja impresa siga descifrando todos los respaldos futuros de la bóveda restaurada) con nueva contraseña maestra → importar el snapshot → verificar integridad.
+   - Una eventual rotación de la llave `age` (por compromiso o extravío de la hoja impresa) se implementará como una acción explícita aparte que obliga a imprimir, confirmar y generar un nuevo respaldo inmediato.
 
 ## Consecuencias y límites de seguridad documentados
 

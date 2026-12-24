@@ -150,6 +150,28 @@ func CreateEncryptedBackup(vault *db.Vault, keys *crypto.VaultKeys, destDir stri
 // SQLite header, integrity, and schema compatibility, stages a brand-new AES-256-XTS vault
 // with fresh DEK + key slots in a staging directory, fsyncs, and moves everything into place
 // with full rollback on error so an existing vault can never be damaged.
+// RestoreOptions configures verified backup restoration.
+type RestoreOptions struct {
+	BackupPath           string
+	ManifestPath         string
+	AgeSecretKey         string
+	TargetVaultDir       string
+	NewMasterPassword    []byte
+	Argon2Params         crypto.Argon2Params
+	AllowMissingManifest bool
+}
+
+// RestoreMetadata reports verification details about a completed restore (strictly without PHI).
+type RestoreMetadata struct {
+	SchemaVersion    int
+	ManifestVerified bool
+	FilenameMismatch bool
+}
+
+// RestoreToNewVault restores an age-encrypted backup into a clean target directory
+// with a freshly generated DEK while PRESERVING the backup's age identity so the
+// user's printed recovery key continues to decrypt future backups.
+// It requires a valid manifest unless AllowMissingManifest is set via RestoreToNewVaultWithOptions.
 func RestoreToNewVault(
 	backupPath string,
 	manifestPath string,
@@ -158,54 +180,78 @@ func RestoreToNewVault(
 	newMasterPassword []byte,
 	argon2Params crypto.Argon2Params,
 ) (*crypto.VaultKeys, error) {
-	if manifestPath == "" {
-		return nil, ErrManifestRequired
+	keys, _, err := RestoreToNewVaultWithOptions(RestoreOptions{
+		BackupPath:           backupPath,
+		ManifestPath:         manifestPath,
+		AgeSecretKey:         ageSecretKey,
+		TargetVaultDir:       targetVaultDir,
+		NewMasterPassword:    newMasterPassword,
+		Argon2Params:         argon2Params,
+		AllowMissingManifest: false,
+	})
+	return keys, err
+}
+
+// RestoreToNewVaultWithOptions decrypts a backup strictly in memory (zero plaintext PHI
+// temp files on disk), verifies header/integrity/schema compatibility, rotates the DEK while
+// preserving the age X25519 identity, and promotes staged files atomically.
+func RestoreToNewVaultWithOptions(opts RestoreOptions) (*crypto.VaultKeys, *RestoreMetadata, error) {
+	if opts.ManifestPath == "" && !opts.AllowMissingManifest {
+		return nil, nil, ErrManifestRequired
 	}
-	if len(newMasterPassword) == 0 {
-		return nil, errors.New("backup: new master password must not be empty")
+	if err := crypto.ValidateMasterPassword(opts.NewMasterPassword); err != nil {
+		return nil, nil, fmt.Errorf("backup: invalid new master password: %w", err)
 	}
-	if err := crypto.ValidateArgon2Params(argon2Params); err != nil {
-		return nil, fmt.Errorf("backup: invalid argon2 params: %w", err)
+	if err := crypto.ValidateArgon2Params(opts.Argon2Params); err != nil {
+		return nil, nil, fmt.Errorf("backup: invalid argon2 params: %w", err)
 	}
 
-	dirExists, err := ensureTargetDirEmptyOrAbsent(targetVaultDir)
+	dirExists, err := ensureTargetDirEmptyOrAbsent(opts.TargetVaultDir)
 	if err != nil {
-		return nil, err
-	}
-
-	manifest, err := VerifyManifest(backupPath, manifestPath)
-	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	latestVersion, err := migrations.LatestVersion()
 	if err != nil {
-		return nil, fmt.Errorf("backup: determine latest schema version: %w", err)
-	}
-	if manifest.SchemaVersion < 1 || manifest.SchemaVersion > latestVersion {
-		return nil, fmt.Errorf("%w: manifest=%d supported=1..%d", ErrIncompatibleSchema, manifest.SchemaVersion, latestVersion)
+		return nil, nil, fmt.Errorf("backup: determine latest schema version: %w", err)
 	}
 
-	identity, err := age.ParseX25519Identity(ageSecretKey)
+	var (
+		manifest         *Manifest
+		manifestVerified bool
+		filenameMismatch bool
+	)
+	if opts.ManifestPath != "" {
+		manifest, filenameMismatch, err = VerifyManifestDetailed(opts.BackupPath, opts.ManifestPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if manifest.SchemaVersion < 1 || manifest.SchemaVersion > latestVersion {
+			return nil, nil, fmt.Errorf("%w: manifest=%d supported=1..%d", ErrIncompatibleSchema, manifest.SchemaVersion, latestVersion)
+		}
+		manifestVerified = true
+	}
+
+	identity, err := age.ParseX25519Identity(opts.AgeSecretKey)
 	if err != nil {
-		return nil, fmt.Errorf("backup: parse age secret key: %w", err)
+		return nil, nil, fmt.Errorf("backup: parse age secret key: %w", err)
 	}
 
 	// Decrypt backup into memory. Note: memdb.Create takes ownership of plainBytes sectors,
 	// so defer ZeroizeBytes BEFORE defer memdb.Delete (LIFO runs memdb.Delete first, then wipes).
-	plainBytes, err := decryptBackupToMemory(backupPath, identity)
+	plainBytes, err := decryptBackupToMemory(opts.BackupPath, identity)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer crypto.ZeroizeBytes(plainBytes)
 
 	if !bytes.HasPrefix(plainBytes, sqliteHeaderMagic) {
-		return nil, errors.New("backup: decrypted snapshot does not have valid SQLite format 3 header")
+		return nil, nil, errors.New("backup: decrypted snapshot does not have valid SQLite format 3 header")
 	}
 
 	memName, err := randomMemDBName("edda-restore")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	memdb.Create(memName, plainBytes)
 	defer memdb.Delete(memName)
@@ -213,32 +259,33 @@ func RestoreToNewVault(
 	memURI := "file:/" + memName + "?vfs=memdb"
 	memConn, err := sqlite3.Open(memURI)
 	if err != nil {
-		return nil, fmt.Errorf("backup: open decrypted snapshot in memory: %w", err)
+		return nil, nil, fmt.Errorf("backup: open decrypted snapshot in memory: %w", err)
 	}
 	if err := db.IntegrityCheckConn(memConn); err != nil {
 		_ = memConn.Close()
-		return nil, fmt.Errorf("backup: decrypted snapshot integrity check failed: %w", err)
+		return nil, nil, fmt.Errorf("backup: decrypted snapshot integrity check failed: %w", err)
 	}
 	restoredSchemaVer, err := db.SchemaVersionConn(memConn)
 	if err != nil {
 		_ = memConn.Close()
-		return nil, fmt.Errorf("backup: read restored schema version: %w", err)
+		return nil, nil, fmt.Errorf("backup: read restored schema version: %w", err)
 	}
 	if err := memConn.Close(); err != nil {
-		return nil, fmt.Errorf("backup: close memory snapshot conn: %w", err)
+		return nil, nil, fmt.Errorf("backup: close memory snapshot conn: %w", err)
 	}
 
 	if restoredSchemaVer < 1 || restoredSchemaVer > latestVersion {
-		return nil, fmt.Errorf("%w: snapshot=%d supported=1..%d", ErrIncompatibleSchema, restoredSchemaVer, latestVersion)
+		return nil, nil, fmt.Errorf("%w: snapshot=%d supported=1..%d", ErrIncompatibleSchema, restoredSchemaVer, latestVersion)
 	}
-	if restoredSchemaVer != manifest.SchemaVersion {
-		return nil, fmt.Errorf("backup: schema version mismatch between manifest (%d) and snapshot (%d)", manifest.SchemaVersion, restoredSchemaVer)
+	if manifest != nil && restoredSchemaVer != manifest.SchemaVersion {
+		return nil, nil, fmt.Errorf("backup: schema version mismatch between manifest (%d) and snapshot (%d)", manifest.SchemaVersion, restoredSchemaVer)
 	}
 
-	// All validations passed before creating anything in targetVaultDir.
-	newKeys, err := crypto.GenerateVaultKeys()
+	// Preserve the backup's age identity while rotating the AES-XTS DEK so the user's
+	// printed recovery key stays valid for all future backups of the restored vault.
+	newKeys, err := crypto.GenerateDEKWithIdentity(opts.AgeSecretKey)
 	if err != nil {
-		return nil, fmt.Errorf("backup: generate restored vault keys: %w", err)
+		return nil, nil, fmt.Errorf("backup: generate restored vault keys: %w", err)
 	}
 
 	committed := false
@@ -247,21 +294,21 @@ func RestoreToNewVault(
 		if !committed {
 			newKeys.Zeroize()
 			if createdTargetDir {
-				_ = os.RemoveAll(targetVaultDir)
+				_ = os.RemoveAll(opts.TargetVaultDir)
 			}
 		}
 	}()
 
 	if !dirExists {
-		if err := os.MkdirAll(targetVaultDir, 0o700); err != nil {
-			return nil, fmt.Errorf("backup: create target vault dir: %w", err)
+		if err := os.MkdirAll(opts.TargetVaultDir, 0o700); err != nil {
+			return nil, nil, fmt.Errorf("backup: create target vault dir: %w", err)
 		}
 		createdTargetDir = true
 	}
 
-	stagingDir, err := os.MkdirTemp(targetVaultDir, ".edda-restore-staging-*")
+	stagingDir, err := os.MkdirTemp(opts.TargetVaultDir, ".edda-restore-staging-*")
 	if err != nil {
-		return nil, fmt.Errorf("backup: create staging dir: %w", err)
+		return nil, nil, fmt.Errorf("backup: create staging dir: %w", err)
 	}
 	defer func() {
 		_ = os.RemoveAll(stagingDir)
@@ -270,38 +317,38 @@ func RestoreToNewVault(
 	stagedDBPath := filepath.Join(stagingDir, db.VaultFilename)
 	dstVault, err := db.CreateEncrypted(stagedDBPath, newKeys.DEK)
 	if err != nil {
-		return nil, fmt.Errorf("backup: create staging xts vault: %w", err)
+		return nil, nil, fmt.Errorf("backup: create staging xts vault: %w", err)
 	}
 
 	if err := dstVault.WithConn(func(conn *sqlite3.Conn) error {
 		return conn.Restore("main", memURI)
 	}); err != nil {
 		_ = dstVault.Close()
-		return nil, fmt.Errorf("backup: restore snapshot into xts vault: %w", err)
+		return nil, nil, fmt.Errorf("backup: restore snapshot into xts vault: %w", err)
 	}
 	if err := dstVault.IntegrityCheck(); err != nil {
 		_ = dstVault.Close()
-		return nil, fmt.Errorf("backup: restored xts vault integrity check failed: %w", err)
+		return nil, nil, fmt.Errorf("backup: restored xts vault integrity check failed: %w", err)
 	}
 	stagedVer, err := dstVault.SchemaVersion()
 	if err != nil {
 		_ = dstVault.Close()
-		return nil, fmt.Errorf("backup: verify staged schema version: %w", err)
+		return nil, nil, fmt.Errorf("backup: verify staged schema version: %w", err)
 	}
 	if stagedVer != restoredSchemaVer {
 		_ = dstVault.Close()
-		return nil, fmt.Errorf("backup: staged schema version mismatch (%d != %d)", stagedVer, restoredSchemaVer)
+		return nil, nil, fmt.Errorf("backup: staged schema version mismatch (%d != %d)", stagedVer, restoredSchemaVer)
 	}
 	if err := dstVault.Close(); err != nil {
-		return nil, fmt.Errorf("backup: close staging xts vault: %w", err)
+		return nil, nil, fmt.Errorf("backup: close staging xts vault: %w", err)
 	}
 	if err := crypto.SyncFile(stagedDBPath); err != nil {
-		return nil, fmt.Errorf("backup: fsync staged vault.db: %w", err)
+		return nil, nil, fmt.Errorf("backup: fsync staged vault.db: %w", err)
 	}
 
 	// Write slots into stagingDir only after staged vault.db is completely restored, verified, and fsynced.
-	if err := crypto.WriteVaultSlots(stagingDir, newKeys, newMasterPassword, argon2Params); err != nil {
-		return nil, fmt.Errorf("backup: write staged vault slots: %w", err)
+	if err := crypto.WriteVaultSlots(stagingDir, newKeys, opts.NewMasterPassword, opts.Argon2Params); err != nil {
+		return nil, nil, fmt.Errorf("backup: write staged vault slots: %w", err)
 	}
 
 	// Atomically promote all three staged files into targetVaultDir, rolling back on any error.
@@ -311,74 +358,84 @@ func RestoreToNewVault(
 		crypto.RecoverySlotFilename,
 	}
 	for _, name := range filenames {
-		dst := filepath.Join(targetVaultDir, name)
+		dst := filepath.Join(opts.TargetVaultDir, name)
 		if _, err := os.Stat(dst); err == nil {
-			return nil, ErrTargetDirNotEmpty
+			return nil, nil, ErrTargetDirNotEmpty
 		}
 	}
 
 	var moved []string
 	for _, name := range filenames {
 		src := filepath.Join(stagingDir, name)
-		dst := filepath.Join(targetVaultDir, name)
+		dst := filepath.Join(opts.TargetVaultDir, name)
 		if err := crypto.RenameFile(src, dst); err != nil {
 			for _, m := range moved {
 				_ = os.Remove(m)
 			}
-			return nil, fmt.Errorf("backup: promote restored %s: %w", name, err)
+			return nil, nil, fmt.Errorf("backup: promote restored %s: %w", name, err)
 		}
 		moved = append(moved, dst)
 	}
 
 	_ = os.RemoveAll(stagingDir)
-	crypto.SyncDirBestEffort(targetVaultDir)
+	crypto.SyncDirBestEffort(opts.TargetVaultDir)
 	committed = true
 
-	return newKeys, nil
+	return newKeys, &RestoreMetadata{
+		SchemaVersion:    restoredSchemaVer,
+		ManifestVerified: manifestVerified,
+		FilenameMismatch: filenameMismatch,
+	}, nil
 }
 
 // VerifyManifest validates manifest fields and checks that backupPath matches the recorded SHA-256.
 func VerifyManifest(backupPath, manifestPath string) (*Manifest, error) {
+	m, _, err := VerifyManifestDetailed(backupPath, manifestPath)
+	return m, err
+}
+
+// VerifyManifestDetailed validates manifest fields and SHA-256 integrity.
+// If the file was renamed but its SHA-256 still matches the manifest, it succeeds and
+// returns filenameMismatch=true so callers can display a non-blocking warning.
+func VerifyManifestDetailed(backupPath, manifestPath string) (manifest *Manifest, filenameMismatch bool, err error) {
 	if manifestPath == "" {
-		return nil, ErrManifestRequired
+		return nil, false, ErrManifestRequired
 	}
 	rawManifest, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return nil, fmt.Errorf("backup: read manifest: %w", err)
+		return nil, false, fmt.Errorf("backup: read manifest: %w", err)
 	}
 	var m Manifest
 	if err := json.Unmarshal(rawManifest, &m); err != nil {
-		return nil, fmt.Errorf("backup: decode manifest: %w", err)
+		return nil, false, fmt.Errorf("backup: decode manifest: %w", err)
 	}
 	if m.BackupFilename == "" {
-		return nil, errors.New("backup: manifest missing backup_filename")
-	}
-	if m.BackupFilename != filepath.Base(backupPath) {
-		return nil, errors.New("backup: manifest backup_filename does not match backup file")
+		return nil, false, errors.New("backup: manifest missing backup_filename")
 	}
 	if m.SchemaVersion < 1 {
-		return nil, errors.New("backup: manifest has invalid schema_version")
+		return nil, false, errors.New("backup: manifest has invalid schema_version")
 	}
 	expectedSum, err := hex.DecodeString(m.SHA256)
 	if err != nil || len(expectedSum) != sha256.Size {
-		return nil, errors.New("backup: manifest has invalid sha256")
+		return nil, false, errors.New("backup: manifest has invalid sha256")
 	}
 
 	f, err := os.Open(backupPath)
 	if err != nil {
-		return nil, fmt.Errorf("backup: open backup for hash check: %w", err)
+		return nil, false, fmt.Errorf("backup: open backup for hash check: %w", err)
 	}
 	defer f.Close()
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return nil, fmt.Errorf("backup: hash backup: %w", err)
+		return nil, false, fmt.Errorf("backup: hash backup: %w", err)
 	}
 	actualSum := h.Sum(nil)
 	if subtle.ConstantTimeCompare(actualSum, expectedSum) != 1 {
-		return nil, errors.New("backup: SHA-256 mismatch against manifest")
+		return nil, false, errors.New("backup: SHA-256 mismatch against manifest")
 	}
-	return &m, nil
+	filenameMismatch = m.BackupFilename != filepath.Base(backupPath)
+	return &m, filenameMismatch, nil
 }
 
 func ensureTargetDirEmptyOrAbsent(dir string) (exists bool, err error) {

@@ -69,7 +69,36 @@ func NewManager(vaultDir string, params crypto.Argon2Params) (*Manager, error) {
 
 // VaultDir returns the absolute path of the managed vault directory.
 func (m *Manager) VaultDir() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.vaultDir
+}
+
+// SetVaultDir cleanly closes any open vault session (releasing Windows file locks
+// and zeroizing keys) and switches the manager to point at vaultDir.
+func (m *Manager) SetVaultDir(vaultDir string) error {
+	if vaultDir == "" {
+		return errors.New("auth: vault directory is required")
+	}
+	absDir, err := filepath.Abs(vaultDir)
+	if err != nil {
+		return fmt.Errorf("auth: resolve vault directory: %w", err)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var closeErr error
+	if m.vault != nil {
+		closeErr = m.vault.Close()
+		m.vault = nil
+	}
+	if m.keys != nil {
+		m.keys.Zeroize()
+		m.keys = nil
+	}
+	m.vaultDir = absDir
+	return closeErr
 }
 
 // State reports the current lifecycle state without exposing secrets or PHI.
@@ -99,8 +128,8 @@ func (m *Manager) InitVault(masterPassword []byte) (string, error) {
 	if state := m.stateLocked(); state != StateUninitialized {
 		return "", ErrVaultAlreadyInitialized
 	}
-	if len(masterPassword) == 0 {
-		return "", errors.New("auth: master password must not be empty")
+	if err := crypto.ValidateMasterPassword(masterPassword); err != nil {
+		return "", err
 	}
 
 	keys, err := crypto.InitVaultSlots(m.vaultDir, masterPassword, m.argon2Params)

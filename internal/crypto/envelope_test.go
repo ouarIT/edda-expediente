@@ -334,6 +334,43 @@ func TestAtomicWriteFileConcurrentNoTmpCollision(t *testing.T) {
 	}
 }
 
+func TestValidateMasterPasswordAndGenerateDEKWithIdentity(t *testing.T) {
+	if err := ValidateMasterPassword([]byte("")); err == nil {
+		t.Fatal("expected error for empty password")
+	}
+	if err := ValidateMasterPassword([]byte("        ")); err == nil {
+		t.Fatal("expected error for whitespace-only password")
+	}
+	if err := ValidateMasterPassword([]byte("1234567")); err == nil {
+		t.Fatal("expected error for 7-char password")
+	}
+	if err := ValidateMasterPassword([]byte("12345678")); err != nil {
+		t.Fatalf("expected 8-char password to pass, got %v", err)
+	}
+	if _, err := InitVaultSlots(t.TempDir(), []byte("corta"), testArgon2Params()); err == nil {
+		t.Fatal("InitVaultSlots must reject password shorter than MinMasterPasswordLength")
+	}
+
+	orig, err := GenerateVaultKeys()
+	if err != nil {
+		t.Fatalf("GenerateVaultKeys: %v", err)
+	}
+	defer orig.Zeroize()
+
+	rotated, err := GenerateDEKWithIdentity(orig.AgePrivateKey)
+	if err != nil {
+		t.Fatalf("GenerateDEKWithIdentity: %v", err)
+	}
+	defer rotated.Zeroize()
+
+	if bytes.Equal(rotated.DEK, orig.DEK) {
+		t.Fatal("expected fresh DEK")
+	}
+	if rotated.AgePrivateKey != orig.AgePrivateKey || rotated.AgePublicKey != orig.AgePublicKey {
+		t.Fatal("expected age identity to be preserved")
+	}
+}
+
 func TestRenameWithRetry(t *testing.T) {
 	transientErr := errors.New("transient access denied")
 	fatalErr := errors.New("permanent error")

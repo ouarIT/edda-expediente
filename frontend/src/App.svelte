@@ -28,6 +28,9 @@
         showStandaloneRestore = false;
         vaultStore.clearError();
       }}
+      onOpenedRestored={() => {
+        showStandaloneRestore = false;
+      }}
     />
   {:else if vaultStore.status.state === 'uninitialized' || vaultStore.pendingRecoveryKey}
     <SetupVaultView />

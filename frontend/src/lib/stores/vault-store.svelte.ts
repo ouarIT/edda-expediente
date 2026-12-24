@@ -138,6 +138,27 @@ class VaultStore {
     }
   }
 
+  async switchVaultDir(targetDir: string): Promise<boolean> {
+    this.isLoading = true;
+    this.error = '';
+    try {
+      this.pendingRecoveryKey = null;
+      this.professional = null;
+      this.patients = [];
+      this.selectedPatientId = null;
+      this.notes = [];
+      this.lastBackup = null;
+      this.lastRestore = null;
+      this.status = await getBackend().switchVaultDir(targetDir.trim());
+      return true;
+    } catch (err) {
+      this.error = toMessage(err);
+      return false;
+    } finally {
+      this.isLoading = false;
+    }
+  }
+
   async changePassword(newPassword: string): Promise<boolean> {
     this.isLoading = true;
     this.error = '';
