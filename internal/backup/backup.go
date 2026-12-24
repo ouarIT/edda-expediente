@@ -321,7 +321,7 @@ func RestoreToNewVault(
 	for _, name := range filenames {
 		src := filepath.Join(stagingDir, name)
 		dst := filepath.Join(targetVaultDir, name)
-		if err := os.Rename(src, dst); err != nil {
+		if err := crypto.RenameFile(src, dst); err != nil {
 			for _, m := range moved {
 				_ = os.Remove(m)
 			}
@@ -475,7 +475,7 @@ func writeAgeEncryptedAtomic(destPath string, recipient age.Recipient, plaintext
 		return "", fmt.Errorf("backup: close tmp backup: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, destPath); err != nil {
+	if err := crypto.RenameFile(tmpPath, destPath); err != nil {
 		return "", fmt.Errorf("backup: atomic rename backup: %w", err)
 	}
 	cleanup = false

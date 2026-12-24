@@ -480,7 +480,7 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("atomic write: close tmp: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := RenameFile(tmpPath, path); err != nil {
 		return fmt.Errorf("atomic write: rename: %w", err)
 	}
 	cleanup = false

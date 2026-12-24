@@ -120,9 +120,14 @@ func OpenEncrypted(path string, dek []byte) (*Vault, error) {
 }
 
 func buildXTSURI(absPath string) string {
+	return buildXTSURIFromSlash(filepath.ToSlash(absPath))
+}
+
+func buildXTSURIFromSlash(slashPath string) string {
 	return (&url.URL{
 		Scheme:   "file",
-		Path:     filepath.ToSlash(absPath),
+		OmitHost: true,
+		Path:     slashPath,
 		RawQuery: "vfs=xts",
 	}).String()
 }

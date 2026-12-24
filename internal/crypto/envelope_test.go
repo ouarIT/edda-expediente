@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testArgon2Params() Argon2Params {
@@ -331,6 +332,69 @@ func TestAtomicWriteFileConcurrentNoTmpCollision(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != "concurrent.bin" {
 		t.Fatalf("expected only target file left behind, got %d entries", len(entries))
 	}
+}
+
+func TestRenameWithRetry(t *testing.T) {
+	transientErr := errors.New("transient access denied")
+	fatalErr := errors.New("permanent error")
+	isTransient := func(err error) bool { return errors.Is(err, transientErr) }
+
+	t.Run("succeeds_after_transient_errors", func(t *testing.T) {
+		attempts := 0
+		sleeps := 0
+		err := renameWithRetry("a", "b", func(_, _ string) error {
+			attempts++
+			if attempts < 4 {
+				return transientErr
+			}
+			return nil
+		}, isTransient, func(d time.Duration) {
+			if d <= 0 {
+				t.Fatalf("expected positive backoff, got %v", d)
+			}
+			sleeps++
+		})
+		if err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		if attempts != 4 || sleeps != 3 {
+			t.Fatalf("got attempts=%d sleeps=%d, want 4 and 3", attempts, sleeps)
+		}
+	})
+
+	t.Run("fails_immediately_on_non_transient_error", func(t *testing.T) {
+		attempts := 0
+		sleeps := 0
+		err := renameWithRetry("a", "b", func(_, _ string) error {
+			attempts++
+			return fatalErr
+		}, isTransient, func(time.Duration) {
+			sleeps++
+		})
+		if !errors.Is(err, fatalErr) {
+			t.Fatalf("expected fatalErr, got %v", err)
+		}
+		if attempts != 1 || sleeps != 0 {
+			t.Fatalf("got attempts=%d sleeps=%d, want 1 and 0", attempts, sleeps)
+		}
+	})
+
+	t.Run("exhausts_max_attempts", func(t *testing.T) {
+		attempts := 0
+		sleeps := 0
+		err := renameWithRetry("a", "b", func(_, _ string) error {
+			attempts++
+			return transientErr
+		}, isTransient, func(time.Duration) {
+			sleeps++
+		})
+		if !errors.Is(err, transientErr) {
+			t.Fatalf("expected transientErr, got %v", err)
+		}
+		if attempts != maxRenameAttempts || sleeps != maxRenameAttempts-1 {
+			t.Fatalf("got attempts=%d sleeps=%d, want %d and %d", attempts, sleeps, maxRenameAttempts, maxRenameAttempts-1)
+		}
+	})
 }
 
 func FuzzParseSlot1(f *testing.F) {

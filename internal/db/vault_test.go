@@ -154,6 +154,39 @@ func TestMigrationEngineIdempotencyMultiVersionAndRollback(t *testing.T) {
 	}
 }
 
+func TestBuildXTSURI(t *testing.T) {
+	cases := []struct {
+		name      string
+		slashPath string
+		want      string
+	}{
+		{
+			name:      "unix_absolute",
+			slashPath: "/tmp/edda/vault.db",
+			want:      "file:/tmp/edda/vault.db?vfs=xts",
+		},
+		{
+			name:      "windows_drive_path",
+			slashPath: "C:/Users/RUNNER~1/AppData/Local/Temp/vault.db",
+			want:      "file:C:/Users/RUNNER~1/AppData/Local/Temp/vault.db?vfs=xts",
+		},
+		{
+			name:      "windows_spaces_and_special_chars",
+			slashPath: "C:/Users/Nombre Prueba/Edda #1?%.db",
+			want:      "file:C:/Users/Nombre%20Prueba/Edda%20%231%3F%25.db?vfs=xts",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildXTSURIFromSlash(tc.slashPath)
+			if got != tc.want {
+				t.Fatalf("buildXTSURIFromSlash(%q) = %q, want %q", tc.slashPath, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestVaultConcurrencySerialization(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, VaultFilename)
