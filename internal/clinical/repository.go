@@ -14,6 +14,8 @@ import (
 var (
 	// ErrProfessionalAlreadyExists is returned when attempting to register a second professional owner (ADR-0004).
 	ErrProfessionalAlreadyExists = errors.New("clinical: a professional owner already exists in this vault")
+	// ErrProfessionalNotFound is returned when no professional owner has been registered yet.
+	ErrProfessionalNotFound = errors.New("clinical: professional owner not found")
 	// ErrPatientNotFound is returned when a patient ULID does not exist.
 	ErrPatientNotFound = errors.New("clinical: patient not found")
 )
@@ -138,6 +140,43 @@ func (r *Repository) CreateProfessional(fullName, license string) (*Professional
 	}, nil
 }
 
+// GetProfessional returns the single vault owner profile, or ErrProfessionalNotFound if unset.
+func (r *Repository) GetProfessional() (*Professional, error) {
+	var p *Professional
+	err := r.vault.WithConn(func(conn *sqlite3.Conn) error {
+		stmt, _, err := conn.Prepare(
+			`SELECT id, full_name, professional_license, created_at, updated_at
+			 FROM professionals
+			 ORDER BY created_at ASC
+			 LIMIT 1;`,
+		)
+		if err != nil {
+			return fmt.Errorf("clinical: prepare get professional: %w", err)
+		}
+		defer stmt.Close()
+
+		if !stmt.Step() {
+			if err := stmt.Err(); err != nil {
+				return fmt.Errorf("clinical: step get professional: %w", err)
+			}
+			return ErrProfessionalNotFound
+		}
+
+		p = &Professional{
+			ID:                  stmt.ColumnText(0),
+			FullName:            stmt.ColumnText(1),
+			ProfessionalLicense: stmt.ColumnText(2),
+			CreatedAt:           stmt.ColumnText(3),
+			UpdatedAt:           stmt.ColumnText(4),
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 // CreatePatient atomically allocates the next annual folio (EXP-YYYY-NNNN) and inserts a patient record.
 func (r *Repository) CreatePatient(fullName, curp, birthDate string) (*Patient, error) {
 	trimmedName := strings.TrimSpace(fullName)
@@ -256,6 +295,42 @@ func (r *Repository) GetPatientByID(id string) (*Patient, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// ListPatients returns all patients ordered by creation time descending (folio descending as tie-breaker).
+func (r *Repository) ListPatients() ([]Patient, error) {
+	var patients []Patient
+	err := r.vault.WithConn(func(conn *sqlite3.Conn) error {
+		stmt, _, err := conn.Prepare(
+			`SELECT id, folio, full_name, COALESCE(curp, ''), COALESCE(birth_date, ''), created_at, updated_at
+			 FROM patients
+			 ORDER BY created_at DESC, folio DESC;`,
+		)
+		if err != nil {
+			return fmt.Errorf("clinical: prepare list patients: %w", err)
+		}
+		defer stmt.Close()
+
+		for stmt.Step() {
+			patients = append(patients, Patient{
+				ID:        stmt.ColumnText(0),
+				Folio:     stmt.ColumnText(1),
+				FullName:  stmt.ColumnText(2),
+				CURP:      stmt.ColumnText(3),
+				BirthDate: stmt.ColumnText(4),
+				CreatedAt: stmt.ColumnText(5),
+				UpdatedAt: stmt.ColumnText(6),
+			})
+		}
+		if err := stmt.Err(); err != nil {
+			return fmt.Errorf("clinical: iterate patients: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return patients, nil
 }
 
 // CreateDraftNote inserts a new evolution note strictly in 'draft' status (ADR-0003).

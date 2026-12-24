@@ -4,7 +4,7 @@
 
 Aplicación de escritorio **local-first** de código abierto para la gestión de expedientes clínicos psicológicos en consultorios particulares en México, diseñada con enfoque en privacidad, respaldos cifrados verificables y alineación técnica con la normativa mexicana vigente.
 
-> **Estado actual:** Núcleo backend Go (cifrado de sobre, SQLite AES-XTS, esquema/triggers, respaldo `age` y restauración verificada) **implementado y probado en Linux**; integración de escritorio **Wails v3**, frontend con lockfile/pruebas, instalador Windows y validación en Windows limpio **pendientes**. **NO apto para expedientes reales ni pacientes reales.**
+> **Estado actual:** Núcleo backend Go (cifrado de sobre, SQLite AES-XTS, esquema/triggers, respaldo `age` y restauración verificada) y CI en **Linux y Windows** pasando en verde (run `51528525502`). Capa de sesión (`internal/auth`) y servicio de aplicación (`internal/app`) en desarrollo; integración de escritorio **Wails v3**, frontend con lockfile/pruebas, instalador Windows y validación en VM Windows limpia **pendientes**. **NO apto para expedientes reales ni pacientes reales.**
 
 ## Por qué «Edda»
 
@@ -34,10 +34,11 @@ El nombre toma referencia de las *Eddas*, los antiguos manuscritos nórdicos que
 | Componente | Estado | Notas |
 |---|---|---|
 | Documentación base, ADRs y mapa normativo | **Definido** | Pendiente de revisión legal formal para textos dirigidos a pacientes. |
-| Cifrado de sobre (`internal/crypto`: Argon2id + XChaCha20-Poly1305 + `age` 2 slots) | **Probado en Linux** | Pruebas unitarias, manipulación de header/AAD y fuzzing en Linux; **pendiente de prueba en Windows**. |
-| Base de datos cifrada (`internal/db`, `migrations`, `internal/clinical`: AES-XTS + triggers) | **Probado en Linux** | Pruebas de `CreateEncrypted`/`OpenEncrypted`, migraciones, concurrencia y triggers de inmutabilidad en Linux; **pendiente de prueba en Windows**. |
-| Respaldo cifrado (`internal/backup`: Online Backup API + `age`) y restauración en ruta limpia | **Probado en Linux** | Ciclo completo + escaneo de cero PHI en claro en disco y pruebas de fallo/rollback en Linux; **pendiente de prueba en Windows**. |
-| CI (`.github/workflows/ci.yml`: Linux + Windows sin CGO) | **Implementado** | Acciones fijadas por SHA y permisos read-only; **pendiente de primera ejecución en GitHub Actions (Linux y Windows)**. |
+| Cifrado de sobre (`internal/crypto`: Argon2id + XChaCha20-Poly1305 + `age` 2 slots) | **Probado en CI (Linux + Windows)** | Pruebas unitarias, manipulación de header/AAD, `RenameFile` con reintento NTFS y fuzzing pasando en Linux y `windows-latest`. |
+| Base de datos cifrada (`internal/db`, `migrations`, `internal/clinical`: AES-XTS + triggers) | **Probado en CI (Linux + Windows)** | Pruebas de `CreateEncrypted`/`OpenEncrypted`, symlinks (`os.Lstat`), migraciones, concurrencia y triggers de inmutabilidad pasando en Linux y `windows-latest`. |
+| Respaldo cifrado (`internal/backup`: Online Backup API + `age`) y restauración en ruta limpia | **Probado en CI (Linux + Windows)** | Ciclo completo + escaneo de cero PHI en claro en disco y pruebas de fallo/rollback pasando en Linux y `windows-latest`. |
+| CI (`.github/workflows/ci.yml`: Linux + Windows sin CGO) | **Probado en CI (Linux + Windows)** | Go `1.26.12`, acciones fijadas por SHA (`checkout` `v7.0.1`, `setup-go` `v7.1.0`), `govulncheck`, `-race`, fuzzing y `--self-check` en verde sin warnings. |
+| Sesión de bóveda y servicio de aplicación (`internal/auth`, `internal/app`) | **Probado en Linux** | Ciclo de vida (`uninitialized`/`locked`/`unlocked`), `Zeroize`, DTOs sin PHI y fachada lista para bindings Wails v3; **pendiente de ejecución en CI de Windows**. |
 | Interfaz de escritorio (Wails v3 + Svelte 5 + lockfile/pruebas) | **Pendiente** | `cmd/edda` ejecuta solo CLI/autoverificación (`--self-check`); faltan bindings IPC Wails v3, `package-lock.json` y pruebas de UI. |
 | Instalador Windows (`.exe` NSIS/MSI) y validación en VM limpia | **Pendiente** | Criterio obligatorio de cierre del Hito 0 (`v0.1.0`); aún no cumplido. |
 | Certificación DGIS (NOM-024-SSA3-2012) | **No aplica / No certificado** | Proyecto comunitario; no cuenta con dictamen de la DGIS. |

@@ -34,6 +34,9 @@ func TestSingleProfessionalInvariantAppAndTrigger(t *testing.T) {
 	vault := openTestVault(t)
 	repo := NewRepository(vault)
 
+	if _, err := repo.GetProfessional(); !errors.Is(err, ErrProfessionalNotFound) {
+		t.Fatalf("expected ErrProfessionalNotFound before creation, got %v", err)
+	}
 	if _, err := repo.CreateProfessional("", "00000001"); err == nil {
 		t.Fatal("expected error for empty professional name")
 	}
@@ -44,6 +47,13 @@ func TestSingleProfessionalInvariantAppAndTrigger(t *testing.T) {
 	}
 	if !IsValidULID(prof.ID) {
 		t.Fatalf("expected valid ULID, got %q", prof.ID)
+	}
+	gotProf, err := repo.GetProfessional()
+	if err != nil {
+		t.Fatalf("GetProfessional failed: %v", err)
+	}
+	if gotProf.ID != prof.ID || gotProf.ProfessionalLicense != prof.ProfessionalLicense {
+		t.Fatalf("GetProfessional mismatch: got %+v, want %+v", gotProf, prof)
 	}
 
 	// Second call via Repository must fail with ErrProfessionalAlreadyExists.
@@ -114,6 +124,14 @@ func TestPatientsFolioSequenceAndConcurrency(t *testing.T) {
 	}
 	if len(seen) != n {
 		t.Fatalf("expected %d unique folios, got %d", n, len(seen))
+	}
+
+	listed, err := repo.ListPatients()
+	if err != nil {
+		t.Fatalf("ListPatients failed: %v", err)
+	}
+	if len(listed) != n {
+		t.Fatalf("ListPatients returned %d patients, want %d", len(listed), n)
 	}
 
 	// Non-existent patient must return ErrPatientNotFound without leaking anything.

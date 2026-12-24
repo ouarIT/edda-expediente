@@ -1,6 +1,6 @@
 # ADR-0003: Corte de alcance entre Hito 0 (`v0.1.0`) y MVP candidato a validación (`v1.0.0`)
 
-- **Estado:** Aceptado (núcleo backend y ciclo de respaldo/restauración probados en Linux; integración Wails v3, frontend e instalador Windows pendientes)
+- **Estado:** Aceptado (núcleo backend y ciclo de respaldo/restauración probados en CI en Linux y Windows; integración Wails v3, frontend e instalador en VM limpia pendientes)
 - **Fecha:** 2026-12-23
 
 ## Contexto

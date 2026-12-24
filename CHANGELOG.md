@@ -8,6 +8,9 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 ## [Unreleased]
 
 ### Added
+- `internal/auth`: Implementado gestor de sesión de bóveda (`Manager`, estados `uninitialized`/`incomplete`/`locked`/`unlocked`, `InitVault` con rollback ante fallo, `UnlockWithPassword`, `UnlockWithRecoveryKey`, `ChangePassword`, `Lock` idempotente con `Zeroize` y cierre limpio de SQLite, `WithSession` serializado y `DefaultVaultDir` para Windows `%LOCALAPPDATA%\Edda` y Linux/XDG) con pruebas unitarias e integración en Linux.
+- `internal/app`: Implementada fachada de servicio de aplicación lista para bindings Wails v3 del Hito 0 (`ADR-0003`) con DTOs JSON sin PHI, notas estrictamente en borrador, respaldo cifrado y restauración en ruta limpia, más pruebas de ciclo completo y verificación de cero fuga de PHI en errores.
+- `internal/clinical`: Agregados `GetProfessional` (`ErrProfessionalNotFound`) y `ListPatients` para soportar el flujo vertical del Hito 0.
 - Definición inicial de gobernanza y documentación base del proyecto:
   - `README.md` con alcance, Hito 0 y tabla de madurez.
   - `STACK.md` fijando arquitectura local-first con Go 1.26+, Wails v3, Svelte 5, `ncruces/go-sqlite3` (`vfs/xts` AES-XTS-256) y `filippo.io/age`.
@@ -26,6 +29,7 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 - Workflow de CI en `.github/workflows/ci.yml` con permisos `contents: read`, acciones fijadas por SHA completo (ADR-0006), jobs separados para Linux (`go vet`, `CGO_ENABLED=0 go test`, `go test -race`, fuzz smoke tests, `govulncheck`, `--self-check`) y Windows (`CGO_ENABLED=0`, `go vet`, `go test`, build y `--self-check` + `SHA256SUMS.txt`).
 
 ### Changed
+- Actualizados `README.md`, `docs/adr/README.md` y `ADR-0003` para reflejar el estado real tras el run `51528525502`: núcleo backend y CI probados en Linux y Windows; `internal/auth` e `internal/app` probados en Linux (pendientes de CI de Windows); Wails v3, frontend e instalador en VM limpia pendientes.
 - Actualizados `README.md`, `CONVENTIONS.md`, `docs/adr/README.md` y ADRs `0001`–`0003` para reflejar con veracidad el estado real: núcleo backend probado en Linux vs. integración Wails v3, frontend y validación en Windows pendientes.
 - Renombrado del proyecto a **Edda** con slug de repositorio `edda-expediente`:
   - Actualizados `README.md`, `STACK.md`, `AGENTS.md`, `CONVENTIONS.md` y `COMPLIANCE_MX.md`.
