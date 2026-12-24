@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ var (
 	ErrVaultNotFound = errors.New("db: vault database file not found")
 	// ErrVaultAlreadyExists is returned by CreateEncrypted when vault.db already exists on disk.
 	ErrVaultAlreadyExists = errors.New("db: vault database file already exists")
+	// ErrVaultSymlink is returned when the vault database path itself is a symbolic link.
+	ErrVaultSymlink = errors.New("db: vault path must not be a symlink")
 	// ErrVaultClosed is returned when operating on a closed Vault.
 	ErrVaultClosed = errors.New("db: vault is closed")
 	// ErrUnsupportedSchemaVersion is returned when the database schema is newer than this build supports.
@@ -42,8 +45,9 @@ type Vault struct {
 }
 
 // CreateEncrypted creates a brand-new AES-256-XTS encrypted SQLite database at path.
-// It returns ErrVaultAlreadyExists if path already exists so an existing vault can never
-// be silently overwritten.
+// It returns ErrVaultAlreadyExists if path already exists (or ErrVaultSymlink if path
+// is a symbolic link, including dangling symlinks) so an existing vault can never be
+// silently overwritten.
 func CreateEncrypted(path string, dek []byte) (*Vault, error) {
 	if len(dek) != crypto.DEKSize {
 		return nil, fmt.Errorf("db: invalid DEK length %d (expected %d)", len(dek), crypto.DEKSize)
@@ -54,18 +58,25 @@ func CreateEncrypted(path string, dek []byte) (*Vault, error) {
 		return nil, fmt.Errorf("db: resolve path: %w", err)
 	}
 
-	if _, err := os.Stat(absPath); err == nil {
-		return nil, ErrVaultAlreadyExists
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("db: stat vault path: %w", err)
+	if err := checkAbsentOrSymlink(absPath); err != nil {
+		return nil, err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o700); err != nil {
 		return nil, fmt.Errorf("db: create vault dir: %w", err)
 	}
 
-	uri := buildXTSURI(absPath)
-	flags := sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE | sqlite3.OPEN_URI | sqlite3.OPEN_NOFOLLOW
+	canonPath, err := canonicalizeVaultParent(absPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAbsentOrSymlink(canonPath); err != nil {
+		return nil, err
+	}
+
+	uri := buildXTSURI(canonPath)
+	flags := sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE | sqlite3.OPEN_URI
+	flags = applyNoFollowFlag(flags)
 	conn, err := sqlite3.OpenFlags(uri, flags)
 	if err != nil {
 		return nil, fmt.Errorf("db: create xts database: %w", err)
@@ -73,15 +84,16 @@ func CreateEncrypted(path string, dek []byte) (*Vault, error) {
 
 	if err := initEncryptedConn(conn, dek); err != nil {
 		_ = conn.Close()
-		_ = os.Remove(absPath)
+		_ = os.Remove(canonPath)
 		return nil, err
 	}
 
-	return &Vault{conn: conn, path: absPath}, nil
+	return &Vault{conn: conn, path: canonPath}, nil
 }
 
 // OpenEncrypted opens an EXISTING AES-256-XTS encrypted SQLite database at path.
-// It returns ErrVaultNotFound if path does not exist (never silently creating a new empty DB).
+// It returns ErrVaultNotFound if path does not exist (never silently creating a new empty DB)
+// and ErrVaultSymlink if path is a symbolic link.
 func OpenEncrypted(path string, dek []byte) (*Vault, error) {
 	if len(dek) != crypto.DEKSize {
 		return nil, fmt.Errorf("db: invalid DEK length %d (expected %d)", len(dek), crypto.DEKSize)
@@ -92,20 +104,22 @@ func OpenEncrypted(path string, dek []byte) (*Vault, error) {
 		return nil, fmt.Errorf("db: resolve path: %w", err)
 	}
 
-	info, err := os.Stat(absPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrVaultNotFound
-		}
-		return nil, fmt.Errorf("db: stat vault path: %w", err)
-	}
-	if info.IsDir() {
-		return nil, errors.New("db: vault path is a directory")
+	if err := checkExistingRegularVault(absPath); err != nil {
+		return nil, err
 	}
 
-	uri := buildXTSURI(absPath)
+	canonPath, err := canonicalizeVaultParent(absPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkExistingRegularVault(canonPath); err != nil {
+		return nil, err
+	}
+
+	uri := buildXTSURI(canonPath)
 	// Intentionally omit OPEN_CREATE so SQLite itself refuses to create a missing file.
-	flags := sqlite3.OPEN_READWRITE | sqlite3.OPEN_URI | sqlite3.OPEN_NOFOLLOW
+	flags := sqlite3.OPEN_READWRITE | sqlite3.OPEN_URI
+	flags = applyNoFollowFlag(flags)
 	conn, err := sqlite3.OpenFlags(uri, flags)
 	if err != nil {
 		return nil, fmt.Errorf("db: open xts database: %w", err)
@@ -116,7 +130,57 @@ func OpenEncrypted(path string, dek []byte) (*Vault, error) {
 		return nil, err
 	}
 
-	return &Vault{conn: conn, path: absPath}, nil
+	return &Vault{conn: conn, path: canonPath}, nil
+}
+
+func checkAbsentOrSymlink(path string) error {
+	info, err := os.Lstat(path)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return ErrVaultSymlink
+		}
+		return ErrVaultAlreadyExists
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("db: stat vault path: %w", err)
+	}
+	return nil
+}
+
+func checkExistingRegularVault(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrVaultNotFound
+		}
+		return fmt.Errorf("db: stat vault path: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return ErrVaultSymlink
+	}
+	if info.IsDir() {
+		return errors.New("db: vault path is a directory")
+	}
+	return nil
+}
+
+func canonicalizeVaultParent(absPath string) (string, error) {
+	realDir, err := filepath.EvalSymlinks(filepath.Dir(absPath))
+	if err != nil {
+		return "", fmt.Errorf("db: resolve vault dir: %w", err)
+	}
+	return filepath.Join(realDir, filepath.Base(absPath)), nil
+}
+
+// applyNoFollowFlag adds sqlite3.OPEN_NOFOLLOW on non-Windows platforms for TOCTOU defense-in-depth.
+// On Windows, ncruces/go-sqlite3's vfsOS.FullPathname checks raw link != path, so URI forward slashes
+// or 8.3 short names (e.g. RUNNER~1) falsely return SQLITE_OK_SYMLINK and cause OPEN_NOFOLLOW to fail
+// with bare SQLITE_CANTOPEN. Symlinks on vault.db itself are rejected via os.Lstat on all platforms.
+func applyNoFollowFlag(flags sqlite3.OpenFlag) sqlite3.OpenFlag {
+	if runtime.GOOS != "windows" {
+		return flags | sqlite3.OPEN_NOFOLLOW
+	}
+	return flags
 }
 
 func buildXTSURI(absPath string) string {

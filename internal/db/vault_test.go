@@ -187,6 +187,92 @@ func TestBuildXTSURI(t *testing.T) {
 	}
 }
 
+func TestVaultSymlinkHandling(t *testing.T) {
+	base := t.TempDir()
+	dek := bytes.Repeat([]byte{0x42}, crypto.DEKSize)
+
+	realDir := filepath.Join(base, "real")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	symDir := filepath.Join(base, "symdir")
+	if err := os.Symlink(realDir, symDir); err != nil {
+		t.Skipf("symlink creation unavailable on this host/account: %v", err)
+	}
+
+	t.Run("parent_dir_symlink_allowed", func(t *testing.T) {
+		symVaultPath := filepath.Join(symDir, VaultFilename)
+		v, err := CreateEncrypted(symVaultPath, dek)
+		if err != nil {
+			t.Fatalf("CreateEncrypted under symlinked parent failed: %v", err)
+		}
+		if err := v.Migrate(); err != nil {
+			_ = v.Close()
+			t.Fatalf("Migrate failed: %v", err)
+		}
+		if err := v.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		reopened, err := OpenEncrypted(symVaultPath, dek)
+		if err != nil {
+			t.Fatalf("OpenEncrypted under symlinked parent failed: %v", err)
+		}
+		defer reopened.Close()
+
+		ver, err := reopened.SchemaVersion()
+		if err != nil {
+			t.Fatalf("SchemaVersion failed: %v", err)
+		}
+		if ver != 1 {
+			t.Fatalf("expected schema version 1, got %d", ver)
+		}
+	})
+
+	t.Run("create_rejects_valid_symlink", func(t *testing.T) {
+		target := filepath.Join(realDir, "target.db")
+		if err := os.WriteFile(target, nil, 0o600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		link := filepath.Join(realDir, "create_link.db")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatalf("Symlink: %v", err)
+		}
+		if _, err := CreateEncrypted(link, dek); !errors.Is(err, ErrVaultSymlink) {
+			t.Fatalf("expected ErrVaultSymlink, got %v", err)
+		}
+	})
+
+	t.Run("create_rejects_dangling_symlink", func(t *testing.T) {
+		link := filepath.Join(realDir, "dangling_link.db")
+		if err := os.Symlink(filepath.Join(realDir, "missing.db"), link); err != nil {
+			t.Fatalf("Symlink: %v", err)
+		}
+		if _, err := CreateEncrypted(link, dek); !errors.Is(err, ErrVaultSymlink) {
+			t.Fatalf("expected ErrVaultSymlink, got %v", err)
+		}
+	})
+
+	t.Run("open_rejects_symlink", func(t *testing.T) {
+		realDB := filepath.Join(realDir, "real_open.db")
+		v, err := CreateEncrypted(realDB, dek)
+		if err != nil {
+			t.Fatalf("CreateEncrypted: %v", err)
+		}
+		if err := v.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		link := filepath.Join(realDir, "open_link.db")
+		if err := os.Symlink(realDB, link); err != nil {
+			t.Fatalf("Symlink: %v", err)
+		}
+		if _, err := OpenEncrypted(link, dek); !errors.Is(err, ErrVaultSymlink) {
+			t.Fatalf("expected ErrVaultSymlink, got %v", err)
+		}
+	})
+}
+
 func TestVaultConcurrencySerialization(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, VaultFilename)
