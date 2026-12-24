@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"edda-expediente/frontend"
 	"edda-expediente/internal/app"
@@ -43,6 +44,9 @@ func (d *DesktopService) PickDirectory(title, defaultDir string) (string, error)
 	}
 	selected, err := dialog.PromptForSingleSelection()
 	if err != nil {
+		if isDialogCancelled(err) {
+			return "", nil
+		}
 		return "", fmt.Errorf("desktop: select directory: %w", err)
 	}
 	return selected, nil
@@ -63,6 +67,9 @@ func (d *DesktopService) PickBackupFile(title string) (string, error) {
 	}
 	selected, err := dialog.PromptForSingleSelection()
 	if err != nil {
+		if isDialogCancelled(err) {
+			return "", nil
+		}
 		return "", fmt.Errorf("desktop: select backup file: %w", err)
 	}
 	return selected, nil
@@ -83,15 +90,30 @@ func (d *DesktopService) PickManifestFile(title string) (string, error) {
 	}
 	selected, err := dialog.PromptForSingleSelection()
 	if err != nil {
+		if isDialogCancelled(err) {
+			return "", nil
+		}
 		return "", fmt.Errorf("desktop: select manifest file: %w", err)
 	}
 	return selected, nil
 }
 
-func runDesktop() error {
-	vaultDir, err := auth.DefaultVaultDir()
-	if err != nil {
-		return fmt.Errorf("resolve default vault directory: %w", err)
+func isDialogCancelled(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "cancelled by user") || strings.Contains(msg, "canceled by user")
+}
+
+func runDesktop(vaultDirOverride string) error {
+	vaultDir := strings.TrimSpace(vaultDirOverride)
+	if vaultDir == "" {
+		var err error
+		vaultDir, err = auth.DefaultVaultDir()
+		if err != nil {
+			return fmt.Errorf("resolve default vault directory: %w", err)
+		}
 	}
 	params := crypto.DefaultArgon2Params()
 	authMgr, err := auth.NewManager(vaultDir, params)
@@ -115,7 +137,18 @@ func runDesktop() error {
 			application.NewService(desktopSvc),
 		},
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(distFS),
+			// BundledAssetFileServer serves /wails/runtime.js required by bindings generated with -b.
+			Handler:        application.BundledAssetFileServer(distFS),
+			DisableLogging: true,
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.ouarit.edda",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if desktopSvc.window != nil {
+					desktopSvc.window.Restore()
+					desktopSvc.window.Focus()
+				}
+			},
 		},
 		// Always close SQLite handles cleanly and zeroize keys on shutdown (critical on Windows).
 		OnShutdown: func() {
@@ -130,6 +163,10 @@ func runDesktop() error {
 		MinWidth:  900,
 		MinHeight: 620,
 		URL:       "/",
+		Windows: application.WindowsWindow{
+			GeneralAutofillEnabled:  false,
+			PasswordAutosaveEnabled: false,
+		},
 	})
 
 	desktopSvc.wailsApp = wailsApp

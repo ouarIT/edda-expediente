@@ -18,6 +18,7 @@ var Version = "0.1.0-dev"
 
 func main() {
 	selfCheck := flag.Bool("self-check", false, "ejecuta verificacion sintetica de ciclo completo (crear -> respaldar -> restaurar -> verificar)")
+	vaultDir := flag.String("vault-dir", "", "ruta alternativa de la carpeta de boveda (util para probar restauraciones)")
 	flag.Parse()
 
 	if *selfCheck {
@@ -28,7 +29,7 @@ func main() {
 		return
 	}
 
-	if err := runDesktop(); err != nil {
+	if err := runDesktop(*vaultDir); err != nil {
 		fmt.Fprintf(os.Stderr, "edda desktop error: %v\n", err)
 		os.Exit(1)
 	}

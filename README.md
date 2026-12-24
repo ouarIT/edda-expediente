@@ -40,8 +40,8 @@ El nombre toma referencia de las *Eddas*, los antiguos manuscritos nórdicos que
 | CI (`.github/workflows/ci.yml`: Linux + Windows sin CGO) | **Probado en CI (Linux + Windows)** | Go `1.26.12`, acciones fijadas por SHA (`checkout` `v7.0.1`, `setup-go` `v7.1.0`), `govulncheck`, `-race`, fuzzing y `--self-check` en verde sin warnings. |
 | Sesión de bóveda y servicio de aplicación (`internal/auth`, `internal/app`) | **Probado en CI (Linux + Windows)** | Ciclo de vida (`uninitialized`/`incomplete`/`locked`/`unlocked`), `Zeroize`, DTOs sin PHI y fachada lista para bindings Wails v3 pasando en run `51531633657`. |
 | Frontend Svelte 5 (`frontend/` con `bun`, `bun.lock` y pruebas) | **Probado en CI (Linux)** | Pantallas mínimas del Hito 0, llave imprimible, `svelte-check`, `bun test`, `vite build` y bindings Wails v3 pasando en `frontend-verify`. |
-| Integración de escritorio Wails v3 (`cmd/edda`, `build/config.yml`) | **Implementado** | Shell Wails v3 (`v3.0.0`) con diálogos nativos y cierre limpio en `OnShutdown`; **pendiente de verificación manual en ventana nativa y CI de Windows**. |
-| Empaquetado Windows (`.exe` NSIS/MSI) y validación en VM limpia | **Pendiente** | Criterio obligatorio de cierre del Hito 0 (`v0.1.0`); aún no cumplido. |
+| Integración de escritorio Wails v3 (`cmd/edda`, `build/config.yml`) | **Probado en CI (Linux + Windows)** | Ventana nativa probada manualmente en CachyOS (GTK4/WebKitGTK 6) y binario GUI `edda.exe` (`-tags desktop`, `CGO_ENABLED=0`) compilado en `windows-latest` (run `51538444281`). |
+| Empaquetado Windows (`.exe` NSIS) y validación en VM limpia | **Implementado** | Script `build/windows/installer.nsi` (per-user, preserva `%LOCALAPPDATA%\Edda` al desinstalar), artifact + draft release en CI y checklist en [hito-0-windows-vm.md](./docs/validation/hito-0-windows-vm.md); **pendiente de primera ejecución en CI y validación manual en VM Windows limpia**. |
 | Certificación DGIS (NOM-024-SSA3-2012) | **No aplica / No certificado** | Proyecto comunitario; no cuenta con dictamen de la DGIS. |
 
 ## Licencia
