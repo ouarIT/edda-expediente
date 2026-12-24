@@ -185,10 +185,10 @@ func TestServiceFullCycleAndNoPHILeak(t *testing.T) {
 	}
 }
 
-// TestRestoredVaultBackupsRemainDecryptableWithOriginalRecoveryKey reproduces and guards
-// against the P0 bug where restoring generated a brand-new age identity that was never
-// shown to the user, making subsequent backups permanently unrecoverable with the printed key.
-func TestRestoredVaultBackupsRemainDecryptableWithOriginalRecoveryKey(t *testing.T) {
+// TestREQ_BKP_001_OriginalRecoveryKeyRestoresBackupAfterOneRestore (case C-02) reproduces
+// and guards against the P0 bug where restoring generated a brand-new age identity that was
+// never shown to the user, making subsequent backups permanently unrecoverable with the printed key.
+func TestREQ_BKP_001_OriginalRecoveryKeyRestoresBackupAfterOneRestore(t *testing.T) {
 	originDir := t.TempDir()
 	backup1Dir := t.TempDir()
 	restore1Dir := t.TempDir()
@@ -257,6 +257,12 @@ func TestRestoredVaultBackupsRemainDecryptableWithOriginalRecoveryKey(t *testing
 	if _, err := r1Svc.UnlockWithPassword("clave-restaurada-02!"); err != nil {
 		t.Fatalf("UnlockWithPassword (restore1): %v", err)
 	}
+	if err := r1Svc.Lock(); err != nil {
+		t.Fatalf("Lock (restore1): %v", err)
+	}
+	if _, err := r1Svc.UnlockWithRecoveryKey(originalRecoveryKey); err != nil {
+		t.Fatalf("UnlockWithRecoveryKey (restore1): %v", err)
+	}
 	const secondNoteContent = "Segunda nota creada despues de restaurar."
 	if _, err := r1Svc.CreateDraftNote(CreateDraftNoteInput{
 		PatientID:      p1.ID,
@@ -303,6 +309,12 @@ func TestRestoredVaultBackupsRemainDecryptableWithOriginalRecoveryKey(t *testing
 	notes, err := r2Svc.ListNotesByPatient(p1.ID)
 	if err != nil || len(notes) != 1 || notes[0].Content != secondNoteContent {
 		t.Fatalf("unexpected notes in restore2: %+v (err=%v)", notes, err)
+	}
+	if err := r2Svc.Lock(); err != nil {
+		t.Fatalf("Lock (restore2): %v", err)
+	}
+	if _, err := r2Svc.UnlockWithRecoveryKey(originalRecoveryKey); err != nil {
+		t.Fatalf("UnlockWithRecoveryKey (restore2): %v", err)
 	}
 }
 
