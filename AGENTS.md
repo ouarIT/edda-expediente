@@ -72,3 +72,11 @@ Reglas estrictas:
   1. Ejecuta pruebas unitarias y de integración (`go test ./...`).
   2. Verifica análisis estático / vulnerabilidades cuando aplique (`go vet ./...`, `govulncheck ./...`).
   3. Reporta con honestidad qué se probó en Linux y qué queda pendiente de probar en Windows.
+
+---
+
+## 6. Flujo para funciones nuevas
+
+- Si te piden implementar algo que toque datos, cifrado, respaldos o acceso y no hay un requisito `aprobado` en `docs/requirements/`, no escribas código: propón los requisitos y pide aprobación.
+- Al terminar, recuerda al autor que las pruebas van en una sesión nueva y entrégale el prompt, con los IDs de los requisitos, siguiendo [TESTING.md](./TESTING.md).
+- Nunca marques un requisito como `aprobado` por tu cuenta.

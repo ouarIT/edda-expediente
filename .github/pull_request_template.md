@@ -1,0 +1,3 @@
+- [ ] Requisitos aprobados: REQ-
+- [ ] Pruebas hechas en sesión nueva y vistas fallar
+- [ ] Probado a mano (dónde: )
