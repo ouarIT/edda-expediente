@@ -56,6 +56,21 @@ func TestSingleProfessionalInvariantAppAndTrigger(t *testing.T) {
 		t.Fatalf("GetProfessional mismatch: got %+v, want %+v", gotProf, prof)
 	}
 
+	// UpdateProfessional must update name and license while preserving the same ID and created_at.
+	updatedProf, err := repo.UpdateProfessional("Profesional Prueba Actualizado", "00009999")
+	if err != nil {
+		t.Fatalf("UpdateProfessional failed: %v", err)
+	}
+	if updatedProf.ID != prof.ID || updatedProf.CreatedAt != prof.CreatedAt {
+		t.Fatalf("UpdateProfessional unexpectedly changed ID/created_at: %+v vs %+v", updatedProf, prof)
+	}
+	if updatedProf.FullName != "Profesional Prueba Actualizado" || updatedProf.ProfessionalLicense != "00009999" {
+		t.Fatalf("UpdateProfessional did not persist new values: %+v", updatedProf)
+	}
+	if _, err := repo.UpdateProfessional("", "00009999"); err == nil {
+		t.Fatal("expected error when updating professional with empty name")
+	}
+
 	// Second call via Repository must fail with ErrProfessionalAlreadyExists.
 	if _, err := repo.CreateProfessional("Profesional Prueba 02", "00000002"); !errors.Is(err, ErrProfessionalAlreadyExists) {
 		t.Fatalf("expected ErrProfessionalAlreadyExists, got %v", err)

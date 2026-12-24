@@ -177,6 +177,79 @@ func (r *Repository) GetProfessional() (*Professional, error) {
 	return p, nil
 }
 
+// UpdateProfessional updates the single vault owner profile (name and license).
+// Existing closed notes and addenda preserve their own frozen signer snapshots.
+func (r *Repository) UpdateProfessional(fullName, license string) (*Professional, error) {
+	trimmedName := strings.TrimSpace(fullName)
+	trimmedLicense := strings.TrimSpace(license)
+	if trimmedName == "" || trimmedLicense == "" {
+		return nil, errors.New("clinical: professional full name and license are required")
+	}
+
+	ts := time.Now().UTC().Format(time.RFC3339)
+	var updated *Professional
+	err := r.vault.WithTx(func(conn *sqlite3.Conn) error {
+		readStmt, _, err := conn.Prepare(
+			`SELECT id, created_at FROM professionals ORDER BY created_at ASC LIMIT 1;`,
+		)
+		if err != nil {
+			return fmt.Errorf("clinical: prepare read professional for update: %w", err)
+		}
+		if !readStmt.Step() {
+			stepErr := readStmt.Err()
+			_ = readStmt.Close()
+			if stepErr != nil {
+				return fmt.Errorf("clinical: read professional for update: %w", stepErr)
+			}
+			return ErrProfessionalNotFound
+		}
+		id := readStmt.ColumnText(0)
+		createdAt := readStmt.ColumnText(1)
+		if err := readStmt.Close(); err != nil {
+			return fmt.Errorf("clinical: close read professional stmt: %w", err)
+		}
+
+		updStmt, _, err := conn.Prepare(
+			`UPDATE professionals
+			 SET full_name = ?, professional_license = ?, updated_at = ?
+			 WHERE id = ?;`,
+		)
+		if err != nil {
+			return fmt.Errorf("clinical: prepare update professional: %w", err)
+		}
+		defer updStmt.Close()
+
+		if err := updStmt.BindText(1, trimmedName); err != nil {
+			return fmt.Errorf("clinical: bind updated professional name: %w", err)
+		}
+		if err := updStmt.BindText(2, trimmedLicense); err != nil {
+			return fmt.Errorf("clinical: bind updated professional license: %w", err)
+		}
+		if err := updStmt.BindText(3, ts); err != nil {
+			return fmt.Errorf("clinical: bind updated professional timestamp: %w", err)
+		}
+		if err := updStmt.BindText(4, id); err != nil {
+			return fmt.Errorf("clinical: bind updated professional id: %w", err)
+		}
+		if err := updStmt.Exec(); err != nil {
+			return fmt.Errorf("clinical: update professional: %w", err)
+		}
+
+		updated = &Professional{
+			ID:                  id,
+			FullName:            trimmedName,
+			ProfessionalLicense: trimmedLicense,
+			CreatedAt:           createdAt,
+			UpdatedAt:           ts,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
 // CreatePatient atomically allocates the next annual folio (EXP-YYYY-NNNN) and inserts a patient record.
 func (r *Repository) CreatePatient(fullName, curp, birthDate string) (*Patient, error) {
 	trimmedName := strings.TrimSpace(fullName)

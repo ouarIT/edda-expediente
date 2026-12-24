@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"edda-expediente/internal/auth"
 	"edda-expediente/internal/backup"
@@ -15,11 +16,13 @@ import (
 
 // Status summarizes vault lifecycle state without exposing secrets or PHI.
 type Status struct {
-	State           string `json:"state"`
-	VaultDir        string `json:"vault_dir"`
-	AppVersion      string `json:"app_version"`
-	SchemaVersion   int    `json:"schema_version"`
-	HasProfessional bool   `json:"has_professional"`
+	State            string `json:"state"`
+	VaultDir         string `json:"vault_dir"`
+	DefaultBackupDir string `json:"default_backup_dir"`
+	DefaultRestoreDir string `json:"default_restore_dir"`
+	AppVersion       string `json:"app_version"`
+	SchemaVersion    int    `json:"schema_version"`
+	HasProfessional  bool   `json:"has_professional"`
 }
 
 // InitVaultResult returns the initial status and the printed age recovery key ONCE.
@@ -102,10 +105,15 @@ func NewService(authMgr *auth.Manager, appVersion string, params crypto.Argon2Pa
 
 // GetStatus returns the current vault status without PHI.
 func (s *Service) GetStatus() Status {
+	state := s.auth.State()
+	vaultDir := s.auth.VaultDir()
+	defaultBackupDir, _ := auth.DefaultBackupDir()
 	st := Status{
-		State:      string(s.auth.State()),
-		VaultDir:   s.auth.VaultDir(),
-		AppVersion: s.appVersion,
+		State:             string(state),
+		VaultDir:          vaultDir,
+		DefaultBackupDir:  defaultBackupDir,
+		DefaultRestoreDir: auth.SuggestRestoreDir(vaultDir, state, time.Now().UTC()),
+		AppVersion:        s.appVersion,
 	}
 
 	_ = s.auth.WithSession(func(vault *db.Vault, _ *crypto.VaultKeys) error {
@@ -191,6 +199,20 @@ func (s *Service) CreateProfessional(input CreateProfessionalInput) (*clinical.P
 	err := s.auth.WithSession(func(vault *db.Vault, _ *crypto.VaultKeys) error {
 		var err error
 		prof, err = clinical.NewRepository(vault).CreateProfessional(input.FullName, input.ProfessionalLicense)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return prof, nil
+}
+
+// UpdateProfessional updates the single vault owner profile (name and license).
+func (s *Service) UpdateProfessional(input CreateProfessionalInput) (*clinical.Professional, error) {
+	var prof *clinical.Professional
+	err := s.auth.WithSession(func(vault *db.Vault, _ *crypto.VaultKeys) error {
+		var err error
+		prof, err = clinical.NewRepository(vault).UpdateProfessional(input.FullName, input.ProfessionalLicense)
 		return err
 	})
 	if err != nil {

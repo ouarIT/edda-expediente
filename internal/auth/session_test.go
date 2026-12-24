@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"edda-expediente/internal/clinical"
 	"edda-expediente/internal/crypto"
@@ -76,6 +77,26 @@ func TestDefaultVaultDirFor(t *testing.T) {
 		}
 		if filepath.ToSlash(got) != "/home/prueba/.local/share/edda" {
 			t.Fatalf("got %q, want /home/prueba/.local/share/edda", got)
+		}
+	})
+
+	t.Run("default_backup_dir", func(t *testing.T) {
+		got, err := defaultBackupDirFor(func() (string, error) { return "/home/prueba", nil })
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if filepath.ToSlash(got) != "/home/prueba/Documents/Respaldos Edda" {
+			t.Fatalf("got %q, want /home/prueba/Documents/Respaldos Edda", got)
+		}
+	})
+
+	t.Run("suggest_restore_dir", func(t *testing.T) {
+		now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+		if got := SuggestRestoreDir("/home/prueba/.local/share/edda", StateUninitialized, now); got != "/home/prueba/.local/share/edda" {
+			t.Fatalf("uninitialized restore dir = %q", got)
+		}
+		if got := SuggestRestoreDir("/home/prueba/.local/share/edda", StateLocked, now); got != "/home/prueba/.local/share/edda-Restaurada-20261224" {
+			t.Fatalf("locked restore dir = %q", got)
 		}
 	})
 }

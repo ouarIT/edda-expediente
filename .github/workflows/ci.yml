@@ -89,7 +89,35 @@ jobs:
           "$hash  edda.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
-  # Pending activation once frontend/package-lock.json and Wails v3 bindings are committed:
-  # - frontend-verify: setup-node (pinned SHA) + npm ci + npm run check + npm run build + frontend tests
+  frontend-verify:
+    name: Frontend (bun, svelte-check, tests, build)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck Svelte and TypeScript
+        run: bun run check
+
+      - name: Frontend unit tests
+        run: bun test
+
+      - name: Build production bundle
+        run: bun run build
+
+  # Pending activation once Wails v3 bindings are integrated:
   # - windows-installer-release (on v* tags): Wails v3 NSIS/MSI installer + SHA256SUMS.txt
   #   (Minisign signing remains strictly offline per ADR-0006; private key is never placed in CI.)

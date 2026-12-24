@@ -79,6 +79,18 @@ func TestServiceFullCycleAndNoPHILeak(t *testing.T) {
 		t.Fatalf("CreateProfessional: %v", err)
 	}
 
+	// Update owner profile and verify persistence.
+	updatedProf, err := svc.UpdateProfessional(CreateProfessionalInput{
+		FullName:            "Profesional Prueba Editado",
+		ProfessionalLicense: "00000002",
+	})
+	if err != nil {
+		t.Fatalf("UpdateProfessional: %v", err)
+	}
+	if updatedProf.ID != prof.ID || updatedProf.ProfessionalLicense != "00000002" {
+		t.Fatalf("unexpected updated professional: %+v", updatedProf)
+	}
+
 	// Create patient and draft note.
 	patient, err := svc.CreatePatient(CreatePatientInput{
 		FullName:  syntheticPatientName,
