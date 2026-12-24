@@ -30,7 +30,7 @@ func defaultVaultDirFor(goos string, getenv func(string) string, homeDir func() 
 		return filepath.Join(localAppData, windowsVaultDirName), nil
 	}
 
-	if xdg := strings.TrimSpace(getenv("XDG_DATA_HOME")); xdg != "" && filepath.IsAbs(xdg) {
+	if xdg := strings.TrimSpace(getenv("XDG_DATA_HOME")); xdg != "" && strings.HasPrefix(xdg, "/") {
 		return filepath.Join(xdg, unixVaultDirName), nil
 	}
 

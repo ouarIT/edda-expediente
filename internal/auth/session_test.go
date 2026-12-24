@@ -60,7 +60,7 @@ func TestDefaultVaultDirFor(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != "/tmp/xdg-data/edda" {
+		if filepath.ToSlash(got) != "/tmp/xdg-data/edda" {
 			t.Fatalf("got %q, want /tmp/xdg-data/edda", got)
 		}
 	})
@@ -74,7 +74,7 @@ func TestDefaultVaultDirFor(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != "/home/prueba/.local/share/edda" {
+		if filepath.ToSlash(got) != "/home/prueba/.local/share/edda" {
 			t.Fatalf("got %q, want /home/prueba/.local/share/edda", got)
 		}
 	})
